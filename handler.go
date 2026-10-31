@@ -28,6 +28,7 @@ import (
 //	GET  /draw/{id}          → read-only viewer
 //	GET  /draw/{id}/edit     → full editor
 //	GET  /draw/{id}/data     → raw scene JSON (used by frontend)
+//	GET  /draw/{id}/outline  → compact element list for tools (ids, labels, boxes, links, frames)
 //	POST /draw/{id}/save     → persist scene JSON
 //	POST /draw/{id}/delete   → remove drawing
 //	POST /draw/api/new       → create drawing, return JSON {id, edit_url, view_url}
@@ -142,6 +143,8 @@ func (d *Draw) routes() http.Handler {
 				d.handleData(w, r, id)
 			case "export.svg":
 				d.handleExportSVG(w, r, id)
+			case "outline":
+				d.handleOutline(w, r, id)
 			case "save":
 				if r.Method == http.MethodPost {
 					d.handleSave(w, r, id)
@@ -340,9 +343,10 @@ func (d *Draw) handleData(w http.ResponseWriter, r *http.Request, id string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-cache")
 	json.NewEncoder(w).Encode(map[string]any{
-		"id":    drawing.ID,
-		"title": drawing.Title,
-		"scene": drawing.Scene,
+		"id":         drawing.ID,
+		"title":      drawing.Title,
+		"scene":      drawing.Scene,
+		"updated_at": drawing.UpdatedAt,
 	})
 }
 

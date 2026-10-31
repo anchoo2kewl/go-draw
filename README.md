@@ -13,6 +13,8 @@ Designed to be embedded in [go-wiki](https://github.com/anchoo2kewl/go-wiki), [t
 - **Resizable embed** — Drag edges/corner to resize the embedded viewport in any host page
 - **New canvas API** — Create drawings programmatically via JSON endpoint or JS widget
 - **Dot-grid background** — scales with zoom
+- **Camera frames** — a Frame tool (F) marks named views ("Shot 1"…) for video tools such as Booth. Frames show only in the editor; the viewer and every export leave them out (`export.svg?frames=1` includes them). Double-click a frame to rename it
+- **Outline API** — `GET /draw/{id}/outline` returns a compact element list (ids, labels, boxes, arrow links resolved to the shapes they touch, frames, bounds) for tools that reason about a drawing without the full scene
 - **Storage interface** — swap in any backend; default is atomic JSON files on disk
 - **Embedded assets** — CSS, JS, templates via Go's `embed.FS` — no npm, no build step
 - **Zero external Go dependencies** — stdlib only

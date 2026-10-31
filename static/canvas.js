@@ -149,6 +149,7 @@
     { id: "rect",      icon: "\u25AD", title: "Rectangle (R / 2)", num: "2" },
     { id: "ellipse",   icon: "\u25EF", title: "Ellipse (E / 3)", num: "3" },
     { id: "diamond",   icon: "\u25C7", title: "Diamond (D)", num: "" },
+    { id: "frame",     icon: "\u2B1A", title: "Camera frame (F): marks a view for videos; hidden when viewing and exporting", num: "" },
     { id: "line",      icon: "\u2571", title: "Line (L / 4)", num: "4" },
     { id: "arrow",     icon: "\u2192", title: "Arrow (A / 5)", num: "5" },
     { id: "pencil",    icon: "\u270F", title: "Pencil (P / 6)", num: "6" },
@@ -1159,11 +1160,35 @@
       case "pencil":   drawPencil(ctx, el); break;
       case "text":     drawText(ctx, el); break;
       case "image":    drawImage(ctx, el); break;
+      case "frame":    drawFrame(ctx, el); break;
     }
     // Render inline text label for shapes
-    if (el.text && el.type !== "text") {
+    if (el.text && el.type !== "text" && el.type !== "frame") {
       drawShapeText(ctx, el);
     }
+    ctx.restore();
+  }
+
+  // Camera frames mark a named view for video tools (Booth). They are an
+  // authoring aid: drawn only in the editor, never in the viewer or exports.
+  let exportingNow = false;
+  function drawFrame(ctx, el) {
+    if (!IS_EDIT || exportingNow) return;
+    const s = (typeof vp !== "undefined" && vp.scale) ? vp.scale : 1;
+    const x = Math.min(el.x, el.x + el.w), y = Math.min(el.y, el.y + el.h);
+    const w = Math.abs(el.w), h = Math.abs(el.h);
+    ctx.save();
+    ctx.globalAlpha = 0.9;
+    ctx.strokeStyle = el.strokeColor || "#8b5cf6";
+    ctx.lineWidth = 1.5 / s;
+    ctx.setLineDash([6 / s, 4 / s]);
+    ctx.strokeRect(x, y, w, h);
+    ctx.setLineDash([]);
+    const label = "\u2B1A " + (el.name || "Frame");
+    ctx.font = `${12 / s}px ${fontCSS("sans-serif")}`;
+    ctx.fillStyle = el.strokeColor || "#8b5cf6";
+    ctx.textBaseline = "bottom";
+    ctx.fillText(label, x, y - 4 / s);
     ctx.restore();
   }
 
@@ -1749,7 +1774,7 @@
   // fixed corner (fx, fy) by factor s. Mutates the element in place.
   function scaleElement(el, fx, fy, sx, sy) {
     switch (el.type) {
-      case "rect": case "diamond": case "ellipse": case "text": case "image": {
+      case "rect": case "diamond": case "ellipse": case "text": case "image": case "frame": {
         el.x = fx + (el.x - fx) * sx;
         el.y = fy + (el.y - fy) * sy;
         el.w *= sx; el.h *= sy;
@@ -1778,7 +1803,7 @@
   function rotateElementAround(el, cx, cy, delta) {
     const rotPt = (p) => rotatePoint(p.x, p.y, cx, cy, delta);
     switch (el.type) {
-      case "rect": case "diamond": case "ellipse": case "text": case "image": {
+      case "rect": case "diamond": case "ellipse": case "text": case "image": case "frame": {
         // Rotate element center around group center, keep size.
         const ec = { x: el.x + el.w / 2, y: el.y + el.h / 2 };
         const r = rotPt(ec);
@@ -1862,6 +1887,7 @@
 
   function getBBox(el) {
     switch (el.type) {
+      case "frame":
       case "rect":
       case "diamond":
       case "ellipse":
@@ -1913,6 +1939,15 @@
       wy = p.y;
     }
     const pad = 8;
+    if (el.type === "frame") {
+      const x0 = Math.min(el.x, el.x + el.w), y0 = Math.min(el.y, el.y + el.h);
+      const x1 = x0 + Math.abs(el.w), y1 = y0 + Math.abs(el.h);
+      const s = vp.scale || 1;
+      const onLabel = wx >= x0 && wx <= x0 + 120 / s && wy >= y0 - 20 / s && wy <= y0;
+      const inOuter = wx >= x0 - pad && wx <= x1 + pad && wy >= y0 - pad && wy <= y1 + pad;
+      const inInner = wx > x0 + pad && wx < x1 - pad && wy > y0 + pad && wy < y1 - pad;
+      return onLabel || (inOuter && !inInner);
+    }
     switch (el.type) {
       case "rect":
       case "diamond":
@@ -2533,6 +2568,7 @@
       if (e.key === "v" || e.key === "V" || e.key === "1") setTool("select");
       if (e.key === "r" || e.key === "R" || e.key === "2") setTool("rect");
       if (e.key === "d" || e.key === "D") setTool("diamond");
+      if (e.key === "f" || e.key === "F") setTool("frame");
       if (e.key === "e" || e.key === "E" || e.key === "3") setTool("ellipse");
       if (e.key === "l" || e.key === "L" || e.key === "4") setTool("line");
       if (e.key === "a" || e.key === "A" || e.key === "5") setTool("arrow");
@@ -2581,6 +2617,11 @@
         commitTextInput();
         startTextInputOnShape(hit);
       }
+    } else if (hit && hit.type === "frame") {
+      selectedIds = new Set([hit.id]);
+      const name = window.prompt("Frame name", hit.name || "");
+      if (name !== null) { snapshot(); hit.name = name.trim() || hit.name; }
+      render();
     } else if (hit && hit.type === "text") {
       selectedIds = new Set([hit.id]);
       commitTextInput();
@@ -3014,10 +3055,11 @@
 
   // ── Export PNG ──────────────────────────────────────────────────────────
   function exportPNG() {
-    if (!scene.elements.length) return;
+    if (!scene.elements.some(e => e.type !== "frame")) return;
     const pad = 20;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const el of scene.elements) {
+      if (el.type === "frame") continue;
       const bb = getBBox(el);
       minX = Math.min(minX, bb.x);
       minY = Math.min(minY, bb.y);
@@ -3036,9 +3078,12 @@
     offCtx.fillStyle = darkMode ? "#1a1a2e" : "#ffffff";
     offCtx.fillRect(0, 0, w, h);
     offCtx.translate(-minX + pad, -minY + pad);
-    for (const el of scene.elements) {
-      drawElement(offCtx, el);
-    }
+    exportingNow = true;
+    try {
+      for (const el of scene.elements) {
+        drawElement(offCtx, el);
+      }
+    } finally { exportingNow = false; }
     offCanvas.toBlob(blob => {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -3051,10 +3096,11 @@
 
   // ── Export SVG ──────────────────────────────────────────────────────────
   function exportSVG() {
-    if (!scene.elements.length) return;
+    if (!scene.elements.some(e => e.type !== "frame")) return;
     const pad = 20;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const el of scene.elements) {
+      if (el.type === "frame") continue;
       const bb = getBBox(el);
       minX = Math.min(minX, bb.x);
       minY = Math.min(minY, bb.y);
@@ -3217,6 +3263,11 @@
       case "diamond":
       case "ellipse":
         return { ...base, x: wx, y: wy, w: 0, h: 0 };
+      case "frame": {
+        const n = scene.elements.filter(e => e.type === "frame").length + 1;
+        return { id: base.id, type: "frame", name: "Shot " + n, x: wx, y: wy, w: 0, h: 0,
+                 strokeColor: "#8b5cf6", fillColor: "transparent", opacity: 100, angle: 0 };
+      }
       case "line":
       case "arrow":
         return { ...base, x: wx, y: wy, x2: wx, y2: wy };
@@ -3234,6 +3285,7 @@
       case "diamond":
       case "ellipse":
       case "image":
+      case "frame":
         el.w = wx - startX; el.h = wy - startY;
         break;
       case "line":
@@ -3245,7 +3297,7 @@
 
   function moveElement(el, dx, dy) {
     switch (el.type) {
-      case "rect": case "diamond": case "ellipse": case "text": case "image":
+      case "rect": case "diamond": case "ellipse": case "text": case "image": case "frame":
         el.x += dx; el.y += dy; break;
       case "line": case "arrow":
         if (el.pts) { el.pts = el.pts.map(p => ({ x: p.x + dx, y: p.y + dy })); }
@@ -4170,6 +4222,7 @@
   }
 
   function convertToExcalidrawElement(el) {
+    if (el.type === "frame") return null; // camera frames are a go-draw authoring aid
     const base = {
       id: el.id || uid(),
       type: "rectangle",

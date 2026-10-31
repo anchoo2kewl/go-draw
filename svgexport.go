@@ -81,6 +81,11 @@ func (d *Draw) handleExportSVG(w http.ResponseWriter, r *http.Request, id string
 	}
 
 	bg := r.URL.Query().Get("bg")
+	// Camera frames are an authoring aid for video tools; leave them out
+	// unless asked for (?frames=1).
+	if r.URL.Query().Get("frames") != "1" {
+		scene.Elements = withoutFrames(scene.Elements)
+	}
 	svg := renderSceneSVG(scene, bg)
 
 	w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
@@ -89,6 +94,16 @@ func (d *Draw) handleExportSVG(w http.ResponseWriter, r *http.Request, id string
 	// ETag = drawing UpdatedAt so consumers can conditional-GET if they cache.
 	w.Header().Set("ETag", fmt.Sprintf(`"draw-%s-%d"`, id, drawing.UpdatedAt.Unix()))
 	w.Write([]byte(svg))
+}
+
+func withoutFrames(els []svgElement) []svgElement {
+	out := els[:0:0]
+	for _, e := range els {
+		if e.Type != "frame" {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // renderSceneSVG produces a self-contained SVG string for the given scene.
@@ -146,7 +161,7 @@ func renderSceneSVG(scene svgScene, bgMode string) string {
 
 func elementBBox(el svgElement) (x, y, w, h float64) {
 	switch el.Type {
-	case "rect", "diamond", "ellipse", "text", "image":
+	case "rect", "diamond", "ellipse", "text", "image", "frame":
 		return minf(el.X, el.X+el.W), minf(el.Y, el.Y+el.H), math.Abs(el.W), math.Abs(el.H)
 	case "line", "arrow":
 		if len(el.Pts) > 0 {
@@ -371,6 +386,11 @@ func writeElementSVG(b *strings.Builder, el svgElement) {
 				f(el.X), f(el.Y+(float64(i)+0.8)*lh), f(fs), escAttr(stroke), f(op), ff, rot, escText(line))
 			b.WriteByte('\n')
 		}
+	case "frame":
+		// Shown only when requested (?frames=1): a dashed outline with its name.
+		fmt.Fprintf(b, `  <rect x="%s" y="%s" width="%s" height="%s" fill="none" stroke="%s" stroke-width="1.5" stroke-dasharray="6,4"/>`,
+			f(minf(el.X, el.X+el.W)), f(minf(el.Y, el.Y+el.H)), f(math.Abs(el.W)), f(math.Abs(el.H)), escAttr(def(el.StrokeColor, "#8b5cf6")))
+		b.WriteByte('\n')
 	case "image":
 		if el.Src != "" {
 			fmt.Fprintf(b, `  <image href="%s" x="%s" y="%s" width="%s" height="%s" opacity="%s"%s/>`,
