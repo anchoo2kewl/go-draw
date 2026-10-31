@@ -1158,6 +1158,8 @@
       case "line":     drawLine(ctx, el); break;
       case "arrow":    drawArrow(ctx, el); break;
       case "pencil":   drawPencil(ctx, el); break;
+      case "polygon":  drawPolygon(ctx, el); break;
+      case "path":     drawPathEl(ctx, el); break;
       case "text":     drawText(ctx, el); break;
       case "image":    drawImage(ctx, el); break;
       case "frame":    drawFrame(ctx, el); break;
@@ -1289,11 +1291,45 @@
     ctx.restore();
   }
 
+  // Corner radius in px: an explicit cornerRadius wins (capped at half the
+  // short side); otherwise "round" is 15% of the short side.
+  function rectRadius(el) {
+    const m = Math.min(Math.abs(el.w || 0), Math.abs(el.h || 0));
+    if (typeof el.cornerRadius === "number" && el.cornerRadius >= 0) return Math.min(el.cornerRadius, m / 2);
+    return (el.roundness || "sharp") === "round" ? m * 0.15 : 0;
+  }
+
+  // A filled polygon: pts, closed.
+  function drawPolygon(ctx, el) {
+    if (!el.pts || el.pts.length < 2) return;
+    const bb = getBBox(el);
+    const outline = (c) => { c.moveTo(el.pts[0].x, el.pts[0].y); for (let i = 1; i < el.pts.length; i++) c.lineTo(el.pts[i].x, el.pts[i].y); c.closePath(); };
+    fillPatternedPath(ctx, outline, bb, el.fillColor, el.fillStyle || "solid");
+    ctx.beginPath(); outline(ctx); ctx.stroke();
+  }
+
+  // A filled SVG path: d in its own box (0,0)-(vw,vh), drawn into x,y,w,h.
+  function pathTransform(el) {
+    const vw = el.vw || el.w || 1, vh = el.vh || el.h || 1;
+    return { sx: (el.w || vw) / vw, sy: (el.h || vh) / vh };
+  }
+  function drawPathEl(ctx, el) {
+    if (!el.d || typeof Path2D === "undefined") return;
+    let p; try { p = new Path2D(el.d); } catch (e) { return; }
+    const { sx, sy } = pathTransform(el);
+    ctx.save();
+    ctx.translate(el.x, el.y); ctx.scale(sx, sy);
+    ctx.lineWidth = (el.strokeWidth || 2) / Math.max(1e-6, (Math.abs(sx) + Math.abs(sy)) / 2);
+    const fc = el.fillColor;
+    if (fc && fc !== "transparent") { ctx.fillStyle = fc; ctx.fill(p); }
+    ctx.stroke(p);
+    ctx.restore();
+  }
+
   function drawRect(ctx, el) {
     const { x, y, w, h } = el;
     const r = el.roughness ?? 0;
-    const rn = el.roundness || "sharp";
-    const radius = rn === "round" ? Math.min(Math.abs(w), Math.abs(h)) * 0.15 : 0;
+    const radius = rectRadius(el);
 
     const bb = { x: Math.min(x, x+w), y: Math.min(y, y+h), w: Math.abs(w), h: Math.abs(h) };
     fillPatternedPath(ctx, (c) => c.roundRect(x, y, w, h, radius), bb, el.fillColor, el.fillStyle || "hachure");
@@ -1774,7 +1810,7 @@
   // fixed corner (fx, fy) by factor s. Mutates the element in place.
   function scaleElement(el, fx, fy, sx, sy) {
     switch (el.type) {
-      case "rect": case "diamond": case "ellipse": case "text": case "image": case "frame": {
+      case "rect": case "diamond": case "ellipse": case "text": case "image": case "frame": case "path": {
         el.x = fx + (el.x - fx) * sx;
         el.y = fy + (el.y - fy) * sy;
         el.w *= sx; el.h *= sy;
@@ -1790,7 +1826,7 @@
         if (el.cp) el.cp = { x: fx + (el.cp.x - fx) * sx, y: fy + (el.cp.y - fy) * sy };
         break;
       }
-      case "pencil": {
+      case "pencil": case "polygon": {
         if (el.pts) {
           el.pts = el.pts.map(p => ({ x: fx + (p.x - fx) * sx, y: fy + (p.y - fy) * sy }));
         }
@@ -1803,7 +1839,7 @@
   function rotateElementAround(el, cx, cy, delta) {
     const rotPt = (p) => rotatePoint(p.x, p.y, cx, cy, delta);
     switch (el.type) {
-      case "rect": case "diamond": case "ellipse": case "text": case "image": case "frame": {
+      case "rect": case "diamond": case "ellipse": case "text": case "image": case "frame": case "path": {
         // Rotate element center around group center, keep size.
         const ec = { x: el.x + el.w / 2, y: el.y + el.h / 2 };
         const r = rotPt(ec);
@@ -1823,7 +1859,7 @@
         if (el.angle) el.angle += delta;
         break;
       }
-      case "pencil": {
+      case "pencil": case "polygon": {
         if (el.pts) el.pts = el.pts.map(p => rotPt(p));
         break;
       }
@@ -1893,6 +1929,7 @@
       case "ellipse":
       case "text":
       case "image":
+      case "path":
         return { x: el.x, y: el.y, w: el.w || 0, h: el.h || 0 };
       case "line":
       case "arrow": {
@@ -1906,7 +1943,8 @@
         const mx = Math.min(...xs), my = Math.min(...ys);
         return { x: mx, y: my, w: Math.max(...xs) - mx, h: Math.max(...ys) - my };
       }
-      case "pencil": {
+      case "pencil":
+      case "polygon": {
         if (!el.pts || !el.pts.length) return { x: 0, y: 0, w: 0, h: 0 };
         const xs = el.pts.map(p => p.x), ys = el.pts.map(p => p.y);
         const x = Math.min(...xs), y = Math.min(...ys);
@@ -1953,7 +1991,8 @@
       case "diamond":
       case "ellipse":
       case "text":
-      case "image": {
+      case "image":
+      case "path": {
         const x0 = Math.min(el.x, el.x + el.w), y0 = Math.min(el.y, el.y + el.h);
         const x1 = x0 + Math.abs(el.w), y1 = y0 + Math.abs(el.h);
         return wx >= x0 - pad && wx <= x1 + pad && wy >= y0 - pad && wy <= y1 + pad;
@@ -1975,6 +2014,10 @@
           return false;
         }
         return distToSegment(wx, wy, el.x, el.y, el.x2, el.y2) < pad + el.strokeWidth;
+      }
+      case "polygon": {
+        const bb = getBBox(el);
+        return wx >= bb.x - pad && wx <= bb.x + bb.w + pad && wy >= bb.y - pad && wy <= bb.y + bb.h + pad;
       }
       case "pencil": {
         if (!el.pts) return false;
@@ -3128,8 +3171,7 @@
 
       switch (el.type) {
         case "rect": {
-          const rn = el.roundness || "sharp";
-          const r = rn === "round" ? Math.min(Math.abs(el.w), Math.abs(el.h)) * 0.15 : 0;
+          const r = rectRadius(el);
           svg += `  <rect x="${el.x}" y="${el.y}" width="${el.w}" height="${el.h}" rx="${r}" fill="${fc}" stroke="${sc}" stroke-width="${sw}" opacity="${op}"${dash}${rot}/>\n`;
           if (el.text) {
             const bb = getBBox(el);
@@ -3184,6 +3226,19 @@
           svg += `  <polygon points="${endX},${endY} ${ax1},${ay1} ${ax2},${ay2}" fill="${sc}" opacity="${op}"${rot}/>\n`;
           break;
         }
+        case "polygon":
+          if (el.pts && el.pts.length > 1) {
+            const pts = el.pts.map(p => `${p.x},${p.y}`).join(" ");
+            svg += `  <polygon points="${pts}" fill="${fc}" stroke="${sc}" stroke-width="${sw}" stroke-linejoin="round" opacity="${op}"${dash}${rot}/>\n`;
+          }
+          break;
+        case "path":
+          if (el.d) {
+            const { sx, sy } = pathTransform(el);
+            const g = `translate(${el.x},${el.y}) scale(${sx},${sy})`;
+            svg += `  <g${rot}><path d="${escHtml(el.d)}" transform="${g}" fill="${fc}" stroke="${sc}" stroke-width="${sw / Math.max(1e-6, (Math.abs(sx) + Math.abs(sy)) / 2)}" stroke-linejoin="round" opacity="${op}"${dash}/></g>\n`;
+          }
+          break;
         case "pencil":
           if (el.pts && el.pts.length > 1) {
             let d = `M${el.pts[0].x},${el.pts[0].y}`;
@@ -3297,14 +3352,14 @@
 
   function moveElement(el, dx, dy) {
     switch (el.type) {
-      case "rect": case "diamond": case "ellipse": case "text": case "image": case "frame":
+      case "rect": case "diamond": case "ellipse": case "text": case "image": case "frame": case "path":
         el.x += dx; el.y += dy; break;
       case "line": case "arrow":
         if (el.pts) { el.pts = el.pts.map(p => ({ x: p.x + dx, y: p.y + dy })); }
         else { el.x += dx; el.y += dy; el.x2 += dx; el.y2 += dy; }
         if (el.cp) { el.cp = { x: el.cp.x + dx, y: el.cp.y + dy }; }
         break;
-      case "pencil":
+      case "pencil": case "polygon":
         el.pts = el.pts.map(p => ({ x: p.x + dx, y: p.y + dy })); break;
     }
   }

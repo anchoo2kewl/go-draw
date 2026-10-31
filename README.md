@@ -280,14 +280,15 @@ Every element has these fields:
 | Field | Type | Description |
 |-------|------|-------------|
 | `id` | string | Unique identifier (any string, must be unique within the scene) |
-| `type` | string | Element type: `rect`, `ellipse`, `line`, `arrow`, `pencil`, `text`, `image` |
+| `type` | string | Element type: `rect`, `ellipse`, `diamond`, `line`, `arrow`, `pencil`, `polygon`, `path`, `text`, `image` |
 | `strokeColor` | string | Stroke/border color as hex (e.g. `"#1e1e2e"`) |
 | `fillColor` | string | Fill color as hex, or `""` / `"transparent"` for none |
 | `opacity` | number | **0–100** (not 0–1). `100` = fully opaque, `50` = half transparent |
 | `strokeWidth` | number | Stroke width in pixels (1–4) |
 | `strokeStyle` | string | `"solid"` (default), `"dashed"`, or `"dotted"` |
 | `roughness` | number | Continuous `0..2`. `0` = clean, `1` = hand-drawn (default), `2` = sketchy double-stroke |
-| `roundness` | string | `"sharp"` (default) or `"round"` (rounded corners for rects) |
+| `roundness` | string | `"sharp"` (default) or `"round"` (rounded corners for rects: 15% of the short side) |
+| `cornerRadius` | number | Rects: corner radius in px (capped at half the short side); overrides `roundness`, so big boxes don't turn into pills |
 | `angle` | number | Rotation in radians (0 = no rotation) |
 
 ### Element types
@@ -331,6 +332,21 @@ Every element has these fields:
 ```
 
 - `pts` — array of `{x, y}` points
+
+**Polygon** (`polygon`): a closed, filled shape.
+
+```json
+{ "id": "g1", "type": "polygon", "pts": [{"x": 0, "y": 0}, {"x": 120, "y": 0}, {"x": 60, "y": 90}], "fillColor": "#fee2e2", "fillStyle": "solid", ... }
+```
+
+**Path** (`path`): filled SVG path data in a box.
+
+```json
+{ "id": "s1", "type": "path", "x": 100, "y": 50, "w": 64, "h": 64, "vw": 24, "vh": 24, "d": "M12 2 L22 22 L2 22 Z", "fillColor": "#fef3c7", ... }
+```
+
+- `d` — SVG path data in its own coordinates `0..vw × 0..vh` (default `w × h`), scaled into `x, y, w, h`
+- moves, resizes and selects like a rect
 
 **Image** (`image`):
 

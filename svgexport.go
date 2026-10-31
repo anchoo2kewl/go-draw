@@ -24,30 +24,38 @@ import (
 )
 
 type svgElement struct {
-	ID          string      `json:"id"`
-	Type        string      `json:"type"`
-	X           float64     `json:"x"`
-	Y           float64     `json:"y"`
-	X2          float64     `json:"x2,omitempty"`
-	Y2          float64     `json:"y2,omitempty"`
-	W           float64     `json:"w,omitempty"`
-	H           float64     `json:"h,omitempty"`
-	StrokeColor string      `json:"strokeColor,omitempty"`
-	FillColor   string      `json:"fillColor,omitempty"`
-	StrokeWidth float64     `json:"strokeWidth,omitempty"`
-	StrokeStyle string      `json:"strokeStyle,omitempty"`
-	Roundness   string      `json:"roundness,omitempty"`
-	Opacity     *float64    `json:"opacity,omitempty"`
-	Angle       float64     `json:"angle,omitempty"`
-	Text        string      `json:"text,omitempty"`
-	FontSize    float64     `json:"fontSize,omitempty"`
-	FontFamily  string      `json:"fontFamily,omitempty"`
-	TextAlign   string      `json:"textAlign,omitempty"`
-	Src         string      `json:"src,omitempty"`
-	Pts         []svgPoint  `json:"pts,omitempty"`
-	Cp          *svgPoint   `json:"cp,omitempty"`
-	GroupID     string      `json:"groupId,omitempty"`
-	_extra      interface{} // unused — keeps json.Unmarshal happy with unknown fields
+	ID          string  `json:"id"`
+	Type        string  `json:"type"`
+	X           float64 `json:"x"`
+	Y           float64 `json:"y"`
+	X2          float64 `json:"x2,omitempty"`
+	Y2          float64 `json:"y2,omitempty"`
+	W           float64 `json:"w,omitempty"`
+	H           float64 `json:"h,omitempty"`
+	StrokeColor string  `json:"strokeColor,omitempty"`
+	FillColor   string  `json:"fillColor,omitempty"`
+	StrokeWidth float64 `json:"strokeWidth,omitempty"`
+	StrokeStyle string  `json:"strokeStyle,omitempty"`
+	Roundness   string  `json:"roundness,omitempty"`
+	// CornerRadius is an explicit rect corner radius in px (capped at half
+	// the short side). Without it, roundness "round" is 15% of the short side.
+	CornerRadius *float64 `json:"cornerRadius,omitempty"`
+	// D is SVG path data for a "path" element, in its own box 0..VW × 0..VH
+	// (default W × H), drawn scaled into X, Y, W, H.
+	D          string      `json:"d,omitempty"`
+	VW         float64     `json:"vw,omitempty"`
+	VH         float64     `json:"vh,omitempty"`
+	Opacity    *float64    `json:"opacity,omitempty"`
+	Angle      float64     `json:"angle,omitempty"`
+	Text       string      `json:"text,omitempty"`
+	FontSize   float64     `json:"fontSize,omitempty"`
+	FontFamily string      `json:"fontFamily,omitempty"`
+	TextAlign  string      `json:"textAlign,omitempty"`
+	Src        string      `json:"src,omitempty"`
+	Pts        []svgPoint  `json:"pts,omitempty"`
+	Cp         *svgPoint   `json:"cp,omitempty"`
+	GroupID    string      `json:"groupId,omitempty"`
+	_extra     interface{} // unused — keeps json.Unmarshal happy with unknown fields
 }
 
 type svgPoint struct {
@@ -161,7 +169,7 @@ func renderSceneSVG(scene svgScene, bgMode string) string {
 
 func elementBBox(el svgElement) (x, y, w, h float64) {
 	switch el.Type {
-	case "rect", "diamond", "ellipse", "text", "image", "frame":
+	case "rect", "diamond", "ellipse", "text", "image", "frame", "path":
 		return minf(el.X, el.X+el.W), minf(el.Y, el.Y+el.H), math.Abs(el.W), math.Abs(el.H)
 	case "line", "arrow":
 		if len(el.Pts) > 0 {
@@ -214,7 +222,7 @@ func elementBBox(el svgElement) (x, y, w, h float64) {
 			}
 		}
 		return mx, my, w, h
-	case "pencil":
+	case "pencil", "polygon":
 		if len(el.Pts) == 0 {
 			return 0, 0, 0, 0
 		}
@@ -272,10 +280,7 @@ func writeElementSVG(b *strings.Builder, el svgElement) {
 
 	switch el.Type {
 	case "rect":
-		r := 0.0
-		if el.Roundness == "round" {
-			r = math.Min(math.Abs(el.W), math.Abs(el.H)) * 0.15
-		}
+		r := rectRadius(el)
 		fmt.Fprintf(b, `  <rect x="%s" y="%s" width="%s" height="%s" rx="%s" fill="%s" stroke="%s" stroke-width="%s" opacity="%s"%s%s/>`,
 			f(el.X), f(el.Y), f(el.W), f(el.H), f(r),
 			escAttr(fill), escAttr(stroke), f(sw), f(op), dash, rot)
@@ -367,6 +372,27 @@ func writeElementSVG(b *strings.Builder, el svgElement) {
 		fmt.Fprintf(b, `  <polygon points="%s,%s %s,%s %s,%s" fill="%s" opacity="%s"%s/>`,
 			f(endX), f(endY), f(ax1), f(ay1), f(ax2), f(ay2), escAttr(stroke), f(op), rot)
 		b.WriteByte('\n')
+	case "polygon":
+		if len(el.Pts) > 1 {
+			fmt.Fprintf(b, `  <polygon points="%s" fill="%s" stroke="%s" stroke-width="%s" stroke-linejoin="round" opacity="%s"%s%s/>`,
+				pointString(el.Pts), escAttr(fill), escAttr(stroke), f(sw), f(op), dash, rot)
+			b.WriteByte('\n')
+			if el.Text != "" {
+				bx, by, bw, bh := elementBBox(el)
+				writeShapeText(b, el.Text, bx, by, bw, bh, fs, ff, stroke, op, rot)
+			}
+		}
+	case "path":
+		if el.D != "" {
+			sx, sy := pathScale(el)
+			fmt.Fprintf(b, `  <g%s><path d="%s" transform="translate(%s,%s) scale(%s,%s)" fill="%s" stroke="%s" stroke-width="%s" stroke-linejoin="round" opacity="%s"%s/></g>`,
+				rot, escAttr(el.D), f(el.X), f(el.Y), f(sx), f(sy), escAttr(fill), escAttr(stroke), f(sw/math.Max(1e-6, (math.Abs(sx)+math.Abs(sy))/2)), f(op), dash)
+			b.WriteByte('\n')
+			if el.Text != "" {
+				bx, by, bw, bh := elementBBox(el)
+				writeShapeText(b, el.Text, bx, by, bw, bh, fs, ff, stroke, op, rot)
+			}
+		}
 	case "pencil":
 		if len(el.Pts) > 1 {
 			var pb strings.Builder
@@ -398,6 +424,43 @@ func writeElementSVG(b *strings.Builder, el svgElement) {
 			b.WriteByte('\n')
 		}
 	}
+}
+
+// rectRadius is the corner radius of a rect in px.
+func rectRadius(el svgElement) float64 {
+	m := math.Min(math.Abs(el.W), math.Abs(el.H))
+	if el.CornerRadius != nil && *el.CornerRadius >= 0 {
+		return math.Min(*el.CornerRadius, m/2)
+	}
+	if el.Roundness == "round" {
+		return m * 0.15
+	}
+	return 0
+}
+
+// pathScale maps a path's own box (VW × VH, default W × H) onto W × H.
+func pathScale(el svgElement) (float64, float64) {
+	vw, vh := el.VW, el.VH
+	if vw == 0 {
+		vw = el.W
+	}
+	if vh == 0 {
+		vh = el.H
+	}
+	if vw == 0 {
+		vw = 1
+	}
+	if vh == 0 {
+		vh = 1
+	}
+	w, h := el.W, el.H
+	if w == 0 {
+		w = vw
+	}
+	if h == 0 {
+		h = vh
+	}
+	return w / vw, h / vh
 }
 
 // writeShapeText renders multiline text inside a shape (rect, diamond,
