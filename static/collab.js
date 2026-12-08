@@ -125,7 +125,10 @@
       updatePresenceBar();
     };
 
-    ws.onmessage = async (e) => {
+    // Messages are decrypted and applied one at a time, in arrival order: a
+    // slow decrypt of an add must not let a later delete apply first.
+    ws.onmessage = (e) => { inbox = inbox.then(() => handleMessage(e)).catch(() => {}); };
+    const handleMessage = async (e) => {
       const msg = JSON.parse(e.data);
       switch (msg.type) {
         case "welcome":
@@ -141,6 +144,8 @@
           updatePresenceBar();
           // Send full scene to sync new peers
           sendSceneSync();
+          // Deletions that a dropped update could not send go out now.
+          if (unsent.size) sendElementUpdate(window._godrawGetScene ? window._godrawGetScene().elements : []);
           break;
 
         case "peer_joined":
@@ -179,6 +184,8 @@
         case "scene_sync": {
           const payload = await decrypt(msg.payload);
           if (payload && window._godrawCollabReceive) {
+            // A peer that missed our deletions may send those elements back.
+            if (Array.isArray(payload.elements)) payload.elements = payload.elements.filter((el) => !deletedIds.has(el.id) && !unsent.has(el.id));
             if (window._godrawCollabReceive("scene_sync", payload)) noteRemote(payload);
           }
           break;
@@ -254,12 +261,17 @@
   let baseline = new Set();
   let unsent = new Set();
   let outbox = Promise.resolve();
+  let inbox = Promise.resolve();
+  // IDs this peer deleted; a full scene from a peer that missed it cannot restore them.
+  const deletedIds = new Set();
+  // A loaded drawing starts a new generation; older dropped deletions are void.
+  let generation = 0;
   function sceneIds() {
     const local = window._godrawGetScene && window._godrawGetScene();
     return ((local && local.elements) || []).map((e) => e.id);
   }
   function noteRemote(payload) {
-    for (const e of (payload && payload.elements) || []) { baseline.add(e.id); unsent.delete(e.id); }
+    for (const e of (payload && payload.elements) || []) { baseline.add(e.id); unsent.delete(e.id); deletedIds.delete(e.id); }
     for (const id of (payload && payload.deleted) || []) { baseline.delete(id); unsent.delete(id); }
   }
   function noteLocalScene() {
@@ -269,6 +281,7 @@
   function noteLoadedScene() {
     baseline = new Set(sceneIds());
     unsent = new Set();
+    generation++;
   }
 
   // Every outgoing scene and update goes through this queue, in call order.
@@ -283,6 +296,7 @@
     const ids = new Set(snapshot.map((e) => e.id));
     const removed = [...baseline].filter((id) => !ids.has(id));
     baseline = ids;
+    const gen = generation;
     return enqueue(async () => {
       // Deletions that an earlier, dropped update could not send go with this one.
       const deleted = [...new Set([...removed, ...[...unsent].filter((id) => !ids.has(id))])];
@@ -291,7 +305,8 @@
       try {
         sent = await sendEncrypted("element_update", { elements: snapshot, deleted });
       } finally {
-        if (!sent) for (const id of deleted) unsent.add(id);
+        for (const id of deleted) deletedIds.add(id);
+        if (!sent && gen === generation) for (const id of deleted) unsent.add(id);
       }
     });
   }

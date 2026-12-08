@@ -21,7 +21,7 @@ function room() {
     msg.from = from.id;
     for (const p of peers) if (p !== from && p.open) p.ws.onmessage({ data: JSON.stringify(msg) });
   }
-  function peer(elements, encryptDelays = []) {
+  function peer(elements, encryptDelays = [], decryptDelays = []) {
     const self = { id: "p" + next++, open: false, sent: [] };
     let scene = { version: 1, elements: elements.map((e) => ({ ...e })) };
     class FakeSocket {
@@ -56,7 +56,7 @@ function room() {
       },
     };
     runInNewContext(source, {
-      window, WebSocket: FakeSocket, crypto: slowCrypto(encryptDelays), TextEncoder, TextDecoder, atob, btoa, Math, JSON, Date, Map, Set, Array, Uint8Array, Promise,
+      window, WebSocket: FakeSocket, crypto: slowCrypto(encryptDelays, decryptDelays), TextEncoder, TextDecoder, atob, btoa, Math, JSON, Date, Map, Set, Array, Uint8Array, Promise,
       setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {},
       localStorage: { getItem: () => "tester", setItem() {} },
       history: { replaceState() {} },
@@ -71,6 +71,8 @@ function room() {
     self.load = (els) => { scene = { version: 1, elements: els.map((e) => ({ ...e })) }; self.collab.noteScene(); };
     self.drop = () => { self.ws.readyState = 3; self.open = false; };
     self.reconnect = () => { self.ws.readyState = 1; self.open = true; };
+    // The relay's welcome after a reconnect.
+    self.rejoin = () => { self.reconnect(); self.ws.onmessage({ data: JSON.stringify({ type: "welcome", peerId: self.id, peers: [] }) }); };
     peers.push(self);
     return self;
   }
@@ -78,7 +80,7 @@ function room() {
 }
 
 // Web Crypto whose encrypt calls wait the given milliseconds, in order.
-function slowCrypto(delays) {
+function slowCrypto(delays, decryptDelays = []) {
   const subtle = globalThis.crypto.subtle;
   return {
     getRandomValues: (a) => globalThis.crypto.getRandomValues(a),
@@ -86,7 +88,7 @@ function slowCrypto(delays) {
       importKey: (...a) => subtle.importKey(...a),
       generateKey: (...a) => subtle.generateKey(...a),
       exportKey: (...a) => subtle.exportKey(...a),
-      decrypt: (...a) => subtle.decrypt(...a),
+      decrypt: async (...a) => { await new Promise((r) => setTimeout(r, decryptDelays.shift() || 0)); return subtle.decrypt(...a); },
       encrypt: async (...a) => { await new Promise((r) => setTimeout(r, delays.shift() || 0)); return subtle.encrypt(...a); },
     },
   };
@@ -231,4 +233,40 @@ test("deletions of a dropped update go with an update that was already queued", 
   await second;
   await tick();
   assert.deepEqual(b.ids(), ["z"]);
+});
+
+test("deletions dropped while offline go out on reconnect without another edit", async () => {
+  const r = room();
+  const a = r.peer([rect("x"), rect("y")]);
+  const b = r.peer([rect("x"), rect("y")]);
+  await tick();
+  a.drop();
+  await a.edit((els) => els.filter((e) => e.id !== "x"));
+  a.rejoin();
+  await tick(); await tick();
+  assert.deepEqual(b.ids(), ["y"]);
+});
+
+test("a full scene from a peer that missed a deletion does not bring the element back", async () => {
+  const r = room();
+  const a = r.peer([rect("x")]);
+  const b = r.peer([rect("x")]);
+  await tick();
+  a.drop();
+  await a.edit(() => []); // a deleted its last element while offline
+  a.reconnect();
+  await b.collab.sendSceneSync(); // b still has x and sends it to the now empty a
+  await tick();
+  assert.deepEqual(a.ids(), []);
+});
+
+test("messages apply in arrival order even when an earlier one decrypts slowly", async () => {
+  const r = room();
+  const a = r.peer([]);
+  const b = r.peer([], [], [0, 0, 120]); // b decrypts a's add slowly
+  await tick();
+  await a.edit((els) => [...els, rect("x")]);
+  await a.edit((els) => els.filter((e) => e.id !== "x"));
+  await new Promise((res) => setTimeout(res, 250));
+  assert.deepEqual(b.ids(), []);
 });

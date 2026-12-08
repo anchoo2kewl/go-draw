@@ -91,7 +91,8 @@ func (fs *FileStore) Save(d *Drawing) error {
 		return err
 	}
 	// A unique temporary file per save: two saves of one drawing at the same
-	// time must not write into the same file before the rename.
+	// time must not write into the same file before the rename. It is created
+	// owner-only (0600), so a drawing is never readable by other local users.
 	f, err := os.CreateTemp(fs.dir, d.ID+".*.tmp")
 	if err != nil {
 		return err
@@ -100,9 +101,6 @@ func (fs *FileStore) Save(d *Drawing) error {
 	_, err = f.Write(data)
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
-	}
-	if err == nil {
-		err = os.Chmod(tmp, 0o644)
 	}
 	if err == nil {
 		err = os.Rename(tmp, fs.path(d.ID))
