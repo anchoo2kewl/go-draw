@@ -4149,6 +4149,12 @@
   window._godrawCollabReceive = (type, payload) => {
     switch (type) {
       case "element_update":
+        // A peer deleted these elements: remove them before the merge below.
+        if (Array.isArray(payload.deleted) && payload.deleted.length) {
+          const gone = new Set(payload.deleted);
+          scene.elements = scene.elements.filter((e) => !gone.has(e.id));
+          render();
+        }
         if (payload.elements) {
           for (const incoming of payload.elements) {
             const idx = scene.elements.findIndex(e => e.id === incoming.id);

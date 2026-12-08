@@ -170,6 +170,7 @@
         case "element_update": {
           const payload = await decrypt(msg.payload);
           if (payload && window._godrawCollabReceive) {
+            noteRemote(payload);
             window._godrawCollabReceive("element_update", payload);
           }
           break;
@@ -178,6 +179,7 @@
         case "scene_sync": {
           const payload = await decrypt(msg.payload);
           if (payload && window._godrawCollabReceive) {
+            noteRemote(payload);
             window._godrawCollabReceive("scene_sync", payload);
           }
           break;
@@ -237,8 +239,20 @@
     await sendEncrypted("cursor", { x, y });
   }
 
+  // Every element ID this peer has seen, sent or received. An ID that leaves
+  // the local scene is sent as deleted, so other peers remove it too instead
+  // of keeping it (a merge alone never removes) and saving it back.
+  let knownIds = new Set();
+  function noteRemote(payload) {
+    for (const e of (payload && payload.elements) || []) knownIds.add(e.id);
+    for (const id of (payload && payload.deleted) || []) knownIds.delete(id);
+  }
+
   async function sendElementUpdate(elements) {
-    await sendEncrypted("element_update", { elements });
+    const ids = new Set(elements.map((e) => e.id));
+    const deleted = [...knownIds].filter((id) => !ids.has(id));
+    knownIds = ids;
+    await sendEncrypted("element_update", { elements, deleted });
   }
 
   async function sendSceneSync() {

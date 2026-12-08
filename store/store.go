@@ -90,11 +90,27 @@ func (fs *FileStore) Save(d *Drawing) error {
 	if err != nil {
 		return err
 	}
-	tmp := fs.path(d.ID) + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	// A unique temporary file per save: two saves of one drawing at the same
+	// time must not write into the same file before the rename.
+	f, err := os.CreateTemp(fs.dir, d.ID+".*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, fs.path(d.ID))
+	tmp := f.Name()
+	_, err = f.Write(data)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Chmod(tmp, 0o644)
+	}
+	if err == nil {
+		err = os.Rename(tmp, fs.path(d.ID))
+	}
+	if err != nil {
+		os.Remove(tmp)
+	}
+	return err
 }
 
 func (fs *FileStore) List() ([]*Drawing, error) {

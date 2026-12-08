@@ -79,19 +79,19 @@ func (cs *CollabServer) handleWS(ws *websocket.Conn) {
 	}
 
 	r := cs.getOrCreateRoom(roomID)
+	// The welcome is queued before the peer joins the room, so it is always
+	// the first message: no broadcast can arrive before the peer knows its ID.
+	welcome, _ := json.Marshal(map[string]any{
+		"type":   "welcome",
+		"peerId": peerID,
+		"peers":  r.peerList(),
+	})
+	p.send <- welcome
 	r.addPeer(p)
 	defer func() {
 		r.removePeer(p)
 		cs.cleanupRoom(roomID)
 	}()
-
-	// Send peer their own ID
-	welcome, _ := json.Marshal(map[string]any{
-		"type":    "welcome",
-		"peerId":  peerID,
-		"peers":   r.peerList(),
-	})
-	p.send <- welcome
 
 	// Broadcast join to others
 	joinMsg, _ := json.Marshal(map[string]any{
@@ -144,6 +144,10 @@ func (cs *CollabServer) handleWS(ws *websocket.Conn) {
 			}
 		}
 	}
+
+	// Leave the room before p.send closes: a broadcast from another peer
+	// must never send on the closed channel (that panics the server).
+	r.removePeer(p)
 
 	// Broadcast leave
 	leaveMsg, _ := json.Marshal(map[string]any{
