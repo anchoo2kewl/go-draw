@@ -195,3 +195,40 @@ test("a live element that the late load replaced is not sent as deleted", async 
   assert.ok(a.ids().includes("live"), "b's next edit deleted a's live element");
 });
 
+
+test("a scene sync still encrypting cannot arrive after a later deletion", async () => {
+  const r = room();
+  const a = r.peer([rect("x")], [0, 150]); // the scene sync for b encrypts slowly
+  const b = r.peer([]);
+  await tick();
+  await a.edit((els) => els.filter((e) => e.id !== "x"));
+  await new Promise((res) => setTimeout(res, 250));
+  assert.deepEqual(b.ids(), []);
+});
+
+test("an update sends the elements it was given, not later changes to the same array", async () => {
+  const r = room();
+  const a = r.peer([], [0, 0, 120]); // the first update encrypts slowly
+  const b = r.peer([]);
+  await tick();
+  const live = [];
+  a.collab.sendElementUpdate(live);
+  live.push(rect("y")); // the canvas adds y while the update waits
+  await a.collab.sendElementUpdate(live.filter((e) => e.id !== "y"));
+  await new Promise((res) => setTimeout(res, 200));
+  assert.deepEqual(b.ids(), []);
+});
+
+test("deletions of a dropped update go with an update that was already queued", async () => {
+  const r = room();
+  const a = r.peer([rect("x")], [0, 0, 50, 50]);
+  const b = r.peer([rect("x")]);
+  await tick();
+  a.drop();
+  a.collab.sendElementUpdate([]); // deletes x; dropped after 50 ms
+  const second = a.collab.sendElementUpdate([rect("z")]); // queued before the drop is known
+  setTimeout(() => a.reconnect(), 70);
+  await second;
+  await tick();
+  assert.deepEqual(b.ids(), ["z"]);
+});

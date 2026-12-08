@@ -271,25 +271,37 @@
     unsent = new Set();
   }
 
-  function sendElementUpdate(elements) {
-    const ids = new Set(elements.map((e) => e.id));
-    const deleted = [...new Set([...baseline, ...unsent])].filter((id) => !ids.has(id));
-    baseline = ids;
-    unsent = new Set();
-    outbox = outbox
-      .then(() => sendEncrypted("element_update", { elements, deleted }))
-      .then((sent) => { if (!sent) for (const id of deleted) unsent.add(id); })
-      .catch(() => { for (const id of deleted) unsent.add(id); });
+  // Every outgoing scene and update goes through this queue, in call order.
+  function enqueue(step) {
+    outbox = outbox.then(step).catch(() => {});
     return outbox;
   }
 
-  async function sendSceneSync() {
-    if (!window._godrawGetScene) return;
-    const scene = window._godrawGetScene();
-    if (scene) {
-      noteLocalScene();
-      await sendEncrypted("scene_sync", scene);
-    }
+  function sendElementUpdate(elements) {
+    // A copy: the caller's array keeps changing while the update waits.
+    const snapshot = JSON.parse(JSON.stringify(elements));
+    const ids = new Set(snapshot.map((e) => e.id));
+    const removed = [...baseline].filter((id) => !ids.has(id));
+    baseline = ids;
+    return enqueue(async () => {
+      // Deletions that an earlier, dropped update could not send go with this one.
+      const deleted = [...new Set([...removed, ...[...unsent].filter((id) => !ids.has(id))])];
+      unsent = new Set();
+      let sent = false;
+      try {
+        sent = await sendEncrypted("element_update", { elements: snapshot, deleted });
+      } finally {
+        if (!sent) for (const id of deleted) unsent.add(id);
+      }
+    });
+  }
+
+  function sendSceneSync() {
+    if (!window._godrawGetScene) return Promise.resolve();
+    const scene = window._godrawGetScene(); // already a copy
+    if (!scene) return Promise.resolve();
+    noteLocalScene();
+    return enqueue(() => sendEncrypted("scene_sync", scene));
   }
 
   // ── Cursor rendering ──────────────────────────────────────────────────
