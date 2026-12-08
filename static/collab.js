@@ -220,14 +220,16 @@
     }, reconnectDelay);
   }
 
+  // send returns false when the socket is not open and the message is dropped.
   function send(type, payload) {
-    if (!ws || ws.readyState !== 1) return;
+    if (!ws || ws.readyState !== 1) return false;
     ws.send(JSON.stringify({ type, payload }));
+    return true;
   }
 
   async function sendEncrypted(type, data) {
     const encrypted = await encrypt(data);
-    send(type, encrypted);
+    return send(type, encrypted);
   }
 
   // ── Public API (called from canvas.js via hooks) ──────────────────────
@@ -244,7 +246,7 @@
   // other peers remove it too instead of keeping it (a merge alone never
   // removes) and saving it back. A remote scene that the canvas does not apply
   // adds nothing, so its elements are never reported as deleted.
-  let knownIds = new Set();
+  const knownIds = new Set();
   function noteRemote(payload) {
     for (const e of (payload && payload.elements) || []) knownIds.add(e.id);
     for (const id of (payload && payload.deleted) || []) knownIds.delete(id);
@@ -257,8 +259,13 @@
   async function sendElementUpdate(elements) {
     const ids = new Set(elements.map((e) => e.id));
     const deleted = [...knownIds].filter((id) => !ids.has(id));
-    knownIds = ids;
-    await sendEncrypted("element_update", { elements, deleted });
+    // A dropped message keeps the old baseline, so the next update after a
+    // reconnect still sends these deletions.
+    // Update the set in place: IDs received during the await stay known.
+    if (await sendEncrypted("element_update", { elements, deleted })) {
+      for (const id of deleted) knownIds.delete(id);
+      for (const id of ids) knownIds.add(id);
+    }
   }
 
   async function sendSceneSync() {
@@ -352,6 +359,7 @@
     sendCursorPosition,
     sendElementUpdate,
     sendSceneSync,
+    noteScene: noteLocalScene,
     setName(name) {
       myName = name;
       localStorage.setItem("godraw-collab-name", name);

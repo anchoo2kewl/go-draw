@@ -3585,6 +3585,8 @@
         if (ti) ti.value = title;
       }
       render();
+      // The loaded elements are the deletion baseline for live collaboration.
+      if (window.GodrawCollab && window.GodrawCollab.noteScene) window.GodrawCollab.noteScene();
     } catch (err) {
       console.error("go-draw: failed to load drawing", err);
     }

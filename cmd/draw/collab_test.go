@@ -26,6 +26,7 @@ func TestCollabPeerLeavesWhileOthersSend(t *testing.T) {
 	sender := dialRoom(t, srv.URL)
 	defer sender.Close()
 	stop := make(chan struct{})
+	defer close(stop) // stops the sender even when the test fails early
 	go func() { // drain the sender's incoming messages
 		var m string
 		for websocket.Message.Receive(sender, &m) == nil {
@@ -50,7 +51,6 @@ func TestCollabPeerLeavesWhileOthersSend(t *testing.T) {
 		}
 		peer.Close()
 	}
-	close(stop)
 	// The relay still works after the churn.
 	last := dialRoom(t, srv.URL)
 	defer last.Close()

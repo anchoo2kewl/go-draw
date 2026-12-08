@@ -67,6 +67,10 @@ function room() {
     self.ids = () => scene.elements.map((e) => e.id).sort();
     // A local edit: change the scene, then send it the way canvas.js does.
     self.edit = async (fn) => { scene.elements = fn(scene.elements); await self.collab.sendElementUpdate(scene.elements); await tick(); };
+    // The drawing loads from the server after the socket opened, as canvas.js does.
+    self.load = (els) => { scene = { version: 1, elements: els.map((e) => ({ ...e })) }; self.collab.noteScene(); };
+    self.drop = () => { self.ws.readyState = 3; self.open = false; };
+    self.reconnect = () => { self.ws.readyState = 1; self.open = true; };
     peers.push(self);
     return self;
   }
@@ -118,4 +122,37 @@ test("adding and changing elements still merges on the other peer", async () => 
   await b.edit((els) => [...els, rect("two")]);
   assert.deepEqual(a.ids(), ["one", "two"]);
   assert.deepEqual(b.ids(), ["one", "two"]);
+});
+
+test("both peers load the same drawing; the second deletes first and the first peer removes it", async () => {
+  const r = room();
+  const a = r.peer([rect("x")]);
+  const b = r.peer([rect("x")]);
+  await tick();
+  await b.edit((els) => els.filter((e) => e.id !== "x"));
+  assert.deepEqual(a.ids(), []);
+});
+
+test("a drawing that loads after the socket opened is the deletion baseline", async () => {
+  const r = room();
+  const a = r.peer([]);
+  const b = r.peer([]);
+  await tick(); // both are connected with empty scenes
+  a.load([rect("x")]);
+  b.load([rect("x")]);
+  await a.edit((els) => els.filter((e) => e.id !== "x"));
+  assert.deepEqual(b.ids(), []);
+});
+
+test("a deletion made while the socket is closed is sent after the reconnect", async () => {
+  const r = room();
+  const a = r.peer([rect("x"), rect("y")]);
+  const b = r.peer([rect("x"), rect("y")]);
+  await tick();
+  a.drop();
+  await a.edit((els) => els.filter((e) => e.id !== "x")); // dropped: the relay never gets it
+  assert.deepEqual(b.ids(), ["x", "y"]);
+  a.reconnect();
+  await a.edit((els) => [...els, rect("z")]);
+  assert.deepEqual(b.ids(), ["y", "z"]);
 });
