@@ -27,7 +27,7 @@ func TestCollabPeerLeavesWhileOthersSend(t *testing.T) {
 	defer sender.Close()
 	stop := make(chan struct{})
 	defer close(stop) // stops the sender even when the test fails early
-	go func() { // drain the sender's incoming messages
+	go func() {       // drain the sender's incoming messages
 		var m string
 		for websocket.Message.Receive(sender, &m) == nil {
 		}
