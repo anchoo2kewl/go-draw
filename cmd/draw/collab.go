@@ -79,19 +79,11 @@ func (cs *CollabServer) handleWS(ws *websocket.Conn) {
 	}
 
 	r := cs.getOrCreateRoom(roomID)
-	r.addPeer(p)
+	r.join(p)
 	defer func() {
 		r.removePeer(p)
 		cs.cleanupRoom(roomID)
 	}()
-
-	// Send peer their own ID
-	welcome, _ := json.Marshal(map[string]any{
-		"type":    "welcome",
-		"peerId":  peerID,
-		"peers":   r.peerList(),
-	})
-	p.send <- welcome
 
 	// Broadcast join to others
 	joinMsg, _ := json.Marshal(map[string]any{
@@ -145,6 +137,10 @@ func (cs *CollabServer) handleWS(ws *websocket.Conn) {
 		}
 	}
 
+	// Leave the room before p.send closes: a broadcast from another peer
+	// must never send on the closed channel (that panics the server).
+	r.removePeer(p)
+
 	// Broadcast leave
 	leaveMsg, _ := json.Marshal(map[string]any{
 		"type":   "peer_left",
@@ -195,9 +191,18 @@ func (cs *CollabServer) cleanup() {
 	}
 }
 
-func (r *room) addPeer(p *peer) {
+// join queues the welcome and adds the peer in one locked step. The welcome is
+// always the peer's first message, and its peer list matches the room exactly:
+// a peer that joins later sends a peer_joined that this peer receives.
+func (r *room) join(p *peer) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	list := make([]map[string]string, 0, len(r.peers))
+	for _, other := range r.peers {
+		list = append(list, map[string]string{"id": other.id, "name": other.name})
+	}
+	welcome, _ := json.Marshal(map[string]any{"type": "welcome", "peerId": p.id, "peers": list})
+	p.send <- welcome // the channel is new and empty, so this never blocks
 	r.peers[p.id] = p
 }
 
@@ -205,16 +210,6 @@ func (r *room) removePeer(p *peer) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.peers, p.id)
-}
-
-func (r *room) peerList() []map[string]string {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	list := make([]map[string]string, 0, len(r.peers))
-	for _, p := range r.peers {
-		list = append(list, map[string]string{"id": p.id, "name": p.name})
-	}
-	return list
 }
 
 func (r *room) broadcast(msg []byte, except string) {

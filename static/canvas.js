@@ -3585,6 +3585,8 @@
         if (ti) ti.value = title;
       }
       render();
+      // The loaded elements are the deletion baseline for live collaboration.
+      if (window.GodrawCollab && window.GodrawCollab.noteScene) window.GodrawCollab.noteScene();
     } catch (err) {
       console.error("go-draw: failed to load drawing", err);
     }
@@ -4149,6 +4151,12 @@
   window._godrawCollabReceive = (type, payload) => {
     switch (type) {
       case "element_update":
+        // A peer deleted these elements: remove them before the merge below.
+        if (Array.isArray(payload.deleted) && payload.deleted.length) {
+          const gone = new Set(payload.deleted);
+          scene.elements = scene.elements.filter((e) => !gone.has(e.id));
+          render();
+        }
         if (payload.elements) {
           for (const incoming of payload.elements) {
             const idx = scene.elements.findIndex(e => e.id === incoming.id);
@@ -4163,12 +4171,16 @@
         break;
       case "scene_sync":
         // Full scene sync from another peer — only apply if our scene is empty
+        // Returns true when the scene was applied, so collab.js knows which
+        // elements this canvas now has.
         if (payload.elements && scene.elements.length === 0) {
           scene = payload;
           render();
+          return true;
         }
-        break;
+        return false;
     }
+    return true;
   };
 
 
