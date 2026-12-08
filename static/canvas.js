@@ -4169,12 +4169,16 @@
         break;
       case "scene_sync":
         // Full scene sync from another peer — only apply if our scene is empty
+        // Returns true when the scene was applied, so collab.js knows which
+        // elements this canvas now has.
         if (payload.elements && scene.elements.length === 0) {
           scene = payload;
           render();
+          return true;
         }
-        break;
+        return false;
     }
+    return true;
   };
 
 

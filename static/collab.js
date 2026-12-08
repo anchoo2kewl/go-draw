@@ -179,8 +179,7 @@
         case "scene_sync": {
           const payload = await decrypt(msg.payload);
           if (payload && window._godrawCollabReceive) {
-            noteRemote(payload);
-            window._godrawCollabReceive("scene_sync", payload);
+            if (window._godrawCollabReceive("scene_sync", payload)) noteRemote(payload);
           }
           break;
         }
@@ -239,13 +238,20 @@
     await sendEncrypted("cursor", { x, y });
   }
 
-  // Every element ID this peer has seen, sent or received. An ID that leaves
-  // the local scene is sent as deleted, so other peers remove it too instead
-  // of keeping it (a merge alone never removes) and saving it back.
+  // The element IDs that were in the local scene at the last sync point: the
+  // local scene when it is sent, plus the elements of each update this canvas
+  // applied. An ID that later leaves the local scene is sent as deleted, so
+  // other peers remove it too instead of keeping it (a merge alone never
+  // removes) and saving it back. A remote scene that the canvas does not apply
+  // adds nothing, so its elements are never reported as deleted.
   let knownIds = new Set();
   function noteRemote(payload) {
     for (const e of (payload && payload.elements) || []) knownIds.add(e.id);
     for (const id of (payload && payload.deleted) || []) knownIds.delete(id);
+  }
+  function noteLocalScene() {
+    const local = window._godrawGetScene && window._godrawGetScene();
+    for (const e of (local && local.elements) || []) knownIds.add(e.id);
   }
 
   async function sendElementUpdate(elements) {
@@ -259,6 +265,7 @@
     if (!window._godrawGetScene) return;
     const scene = window._godrawGetScene();
     if (scene) {
+      noteLocalScene();
       await sendEncrypted("scene_sync", scene);
     }
   }

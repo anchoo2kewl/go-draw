@@ -413,6 +413,13 @@ go-draw/
         └── main.go  Runnable demo server
 ```
 
+## Tests
+
+```sh
+go test -race ./...
+node --test js_test/collab.test.mjs   # live collaboration: added, changed and deleted elements
+```
+
 ## License
 
 MIT

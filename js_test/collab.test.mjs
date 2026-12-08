@@ -1,0 +1,121 @@
+// Run: node --test js_test/collab.test.mjs
+// Two copies of collab.js talk through a fake relay. Each has a small stand-in
+// for canvas.js's receive hook (merge updates, remove deleted IDs, apply a
+// scene sync only to an empty scene), so the tests check the deletion IDs that
+// collab.js sends.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+
+const source = readFileSync(new URL("../static/collab.js", import.meta.url), "utf8");
+const tick = () => new Promise((r) => setTimeout(r, 20));
+const KEY = "#key=" + Buffer.alloc(32, 7).toString("base64url");
+
+function room() {
+  const peers = [];
+  let next = 0;
+  function deliver(from, raw) {
+    const msg = JSON.parse(raw);
+    if (msg.type === "ping") return;
+    msg.from = from.id;
+    for (const p of peers) if (p !== from && p.open) p.ws.onmessage({ data: JSON.stringify(msg) });
+  }
+  function peer(elements) {
+    const self = { id: "p" + next++, open: false, sent: [] };
+    let scene = { version: 1, elements: elements.map((e) => ({ ...e })) };
+    class FakeSocket {
+      constructor() { self.ws = this; this.readyState = 0; setTimeout(() => this.start(), 0); }
+      start() {
+        this.readyState = 1; self.open = true;
+        this.onopen && this.onopen();
+        const others = peers.filter((p) => p !== self && p.open).map((p) => ({ id: p.id, name: p.id }));
+        this.onmessage({ data: JSON.stringify({ type: "welcome", peerId: self.id, peers: others }) });
+        for (const p of peers) if (p !== self && p.open) p.ws.onmessage({ data: JSON.stringify({ type: "peer_joined", peerId: self.id, name: self.id }) });
+      }
+      send(raw) { self.sent.push(JSON.parse(raw)); deliver(self, raw); }
+      close() {}
+    }
+    const el = () => ({ style: {}, appendChild() {}, removeChild() {}, addEventListener() {}, querySelector: () => el(), classList: { contains: () => false }, set innerHTML(_) {} });
+    const window = {
+      GODRAW_CONFIG: { collabEnabled: true, id: "board" },
+      location: { hash: KEY, protocol: "http:", host: "test", pathname: "/draw/board/edit", search: "" },
+      _godrawGetScene: () => JSON.parse(JSON.stringify(scene)),
+      _godrawCollabReceive(type, payload) {
+        if (type === "element_update") {
+          const gone = new Set(payload.deleted || []);
+          scene.elements = scene.elements.filter((e) => !gone.has(e.id));
+          for (const e of payload.elements || []) {
+            const i = scene.elements.findIndex((x) => x.id === e.id);
+            if (i >= 0) scene.elements[i] = e; else scene.elements.push(e);
+          }
+          return true;
+        }
+        if (type === "scene_sync" && payload.elements && scene.elements.length === 0) { scene = payload; return true; }
+        return false;
+      },
+    };
+    runInNewContext(source, {
+      window, WebSocket: FakeSocket, crypto: globalThis.crypto, TextEncoder, TextDecoder, atob, btoa, Math, JSON, Date, Map, Set, Array, Uint8Array, Promise,
+      setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {},
+      localStorage: { getItem: () => "tester", setItem() {} },
+      history: { replaceState() {} },
+      document: { getElementById: () => null, createElement: el, body: el(), documentElement: { classList: { contains: () => false } } },
+      encodeURIComponent, console,
+    });
+    self.collab = window.GodrawCollab;
+    self.ids = () => scene.elements.map((e) => e.id).sort();
+    // A local edit: change the scene, then send it the way canvas.js does.
+    self.edit = async (fn) => { scene.elements = fn(scene.elements); await self.collab.sendElementUpdate(scene.elements); await tick(); };
+    peers.push(self);
+    return self;
+  }
+  return { peer };
+}
+
+const rect = (id) => ({ id, type: "rect", x: 0, y: 0, w: 1, h: 1 });
+
+test("a deletion as the first edit of a loaded element reaches the other peer", async () => {
+  const r = room();
+  const a = r.peer([rect("x")]);
+  await tick();
+  const b = r.peer([]); // b opens later with an empty scene and gets x from a's scene sync
+  await tick();
+  assert.deepEqual(b.ids(), ["x"]);
+  await a.edit((els) => els.filter((e) => e.id !== "x"));
+  assert.deepEqual(b.ids(), [], "b still shows the element that a deleted");
+});
+
+test("a peer deletes an element that it only received, and the sender removes it", async () => {
+  const r = room();
+  const a = r.peer([]);
+  const b = r.peer([]);
+  await tick();
+  await a.edit((els) => [...els, rect("y")]);
+  assert.deepEqual(b.ids(), ["y"]);
+  await b.edit((els) => els.filter((e) => e.id !== "y"));
+  assert.deepEqual(a.ids(), []);
+});
+
+test("a scene sync that the canvas ignores never makes its elements deleted", async () => {
+  const r = room();
+  const a = r.peer([rect("mine")]);
+  const b = r.peer([rect("theirs")]); // both scenes are not empty, so neither applies the other
+  await tick();
+  assert.deepEqual(a.ids(), ["mine"]);
+  await a.edit((els) => [...els, rect("new")]);
+  const update = a.sent.filter((m) => m.type === "element_update").at(-1);
+  assert.ok(update, "a sent no update");
+  assert.deepEqual(b.ids(), ["mine", "new", "theirs"], "a's edit removed b's own element");
+});
+
+test("adding and changing elements still merges on the other peer", async () => {
+  const r = room();
+  const a = r.peer([]);
+  const b = r.peer([]);
+  await tick();
+  await a.edit((els) => [...els, rect("one")]);
+  await b.edit((els) => [...els, rect("two")]);
+  assert.deepEqual(a.ids(), ["one", "two"]);
+  assert.deepEqual(b.ids(), ["one", "two"]);
+});
