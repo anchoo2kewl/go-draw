@@ -265,6 +265,9 @@
   // one at a time in order, so overlapping edits cannot reorder or lose it.
   // unsent: deletions of updates that a closed socket dropped; the next update
   // sends them. A remote scene that the canvas ignores adds nothing.
+  // Known limit: elements carry no version, so a peer that was offline when
+  // another peer deleted x, and then sends an update that still holds x,
+  // restores x everywhere. Fixing that needs per-element versions.
   let baseline = new Set();
   let unsent = new Set();
   let outbox = Promise.resolve();
@@ -306,6 +309,9 @@
     const ids = new Set(snapshot.map((e) => e.id));
     const removed = [...baseline].filter((id) => !ids.has(id));
     baseline = ids;
+    // Recorded now, not after encryption: a full scene that arrives meanwhile must not restore them.
+    for (const id of removed) deletedIds.add(id);
+    for (const id of ids) deletedIds.delete(id); // re-added here, for example by undo
     const gen = generation;
     return enqueue(async () => {
       // Deletions that an earlier, dropped update could not send go with this one.
@@ -315,11 +321,7 @@
       try {
         sent = await sendEncrypted("element_update", { elements: snapshot, deleted });
       } finally {
-        if (gen === generation) {
-          for (const id of deleted) deletedIds.add(id);
-          for (const id of ids) deletedIds.delete(id); // re-added here, for example by undo
-          if (!sent) for (const id of deleted) unsent.add(id);
-        }
+        if (!sent && gen === generation) for (const id of deleted) unsent.add(id);
       }
     });
   }

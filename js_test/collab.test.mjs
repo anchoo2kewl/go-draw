@@ -300,3 +300,15 @@ test("a third peer that missed a deletion cannot restore it on the others", asyn
   assert.ok(!b.ids().includes("x"), "c restored x on b");
 });
 
+
+test("a full scene arriving while a deletion still encrypts does not restore it", async () => {
+  const r = room();
+  const a = r.peer([rect("x")], [0, 0, 150]); // a's deletion encrypts slowly
+  const b = r.peer([rect("x")]);
+  await tick();
+  const pending = a.edit(() => []); // a deletes its last element
+  await b.collab.sendSceneSync(); // b's full scene with x reaches the now empty a meanwhile
+  await pending;
+  await new Promise((res) => setTimeout(res, 200));
+  assert.deepEqual(a.ids(), []);
+});
