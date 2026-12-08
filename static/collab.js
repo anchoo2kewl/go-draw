@@ -240,32 +240,47 @@
     await sendEncrypted("cursor", { x, y });
   }
 
-  // The element IDs that were in the local scene at the last sync point: the
-  // local scene when it is sent, plus the elements of each update this canvas
-  // applied. An ID that later leaves the local scene is sent as deleted, so
-  // other peers remove it too instead of keeping it (a merge alone never
-  // removes) and saving it back. A remote scene that the canvas does not apply
-  // adds nothing, so its elements are never reported as deleted.
-  const knownIds = new Set();
+  // Deletions in live collaboration. A receiver only merges elements, so a
+  // peer must name the elements it deleted, or the others keep them and save
+  // them back.
+  //
+  // baseline: the element IDs in the local scene at the last sync point (the
+  // loaded drawing, the last update sent, each remote change this canvas
+  // applied, each scene sent). An ID that leaves the local scene after that is
+  // sent as deleted. The list is computed before any await, and updates leave
+  // one at a time in order, so overlapping edits cannot reorder or lose it.
+  // unsent: deletions of updates that a closed socket dropped; the next update
+  // sends them. A remote scene that the canvas ignores adds nothing.
+  let baseline = new Set();
+  let unsent = new Set();
+  let outbox = Promise.resolve();
+  function sceneIds() {
+    const local = window._godrawGetScene && window._godrawGetScene();
+    return ((local && local.elements) || []).map((e) => e.id);
+  }
   function noteRemote(payload) {
-    for (const e of (payload && payload.elements) || []) knownIds.add(e.id);
-    for (const id of (payload && payload.deleted) || []) knownIds.delete(id);
+    for (const e of (payload && payload.elements) || []) { baseline.add(e.id); unsent.delete(e.id); }
+    for (const id of (payload && payload.deleted) || []) { baseline.delete(id); unsent.delete(id); }
   }
   function noteLocalScene() {
-    const local = window._godrawGetScene && window._godrawGetScene();
-    for (const e of (local && local.elements) || []) knownIds.add(e.id);
+    for (const id of sceneIds()) baseline.add(id);
+  }
+  // The drawing loaded from the server replaced the scene: it is the baseline.
+  function noteLoadedScene() {
+    baseline = new Set(sceneIds());
+    unsent = new Set();
   }
 
-  async function sendElementUpdate(elements) {
+  function sendElementUpdate(elements) {
     const ids = new Set(elements.map((e) => e.id));
-    const deleted = [...knownIds].filter((id) => !ids.has(id));
-    // A dropped message keeps the old baseline, so the next update after a
-    // reconnect still sends these deletions.
-    // Update the set in place: IDs received during the await stay known.
-    if (await sendEncrypted("element_update", { elements, deleted })) {
-      for (const id of deleted) knownIds.delete(id);
-      for (const id of ids) knownIds.add(id);
-    }
+    const deleted = [...new Set([...baseline, ...unsent])].filter((id) => !ids.has(id));
+    baseline = ids;
+    unsent = new Set();
+    outbox = outbox
+      .then(() => sendEncrypted("element_update", { elements, deleted }))
+      .then((sent) => { if (!sent) for (const id of deleted) unsent.add(id); })
+      .catch(() => { for (const id of deleted) unsent.add(id); });
+    return outbox;
   }
 
   async function sendSceneSync() {
@@ -359,7 +374,7 @@
     sendCursorPosition,
     sendElementUpdate,
     sendSceneSync,
-    noteScene: noteLocalScene,
+    noteScene: noteLoadedScene,
     setName(name) {
       myName = name;
       localStorage.setItem("godraw-collab-name", name);

@@ -21,7 +21,7 @@ function room() {
     msg.from = from.id;
     for (const p of peers) if (p !== from && p.open) p.ws.onmessage({ data: JSON.stringify(msg) });
   }
-  function peer(elements) {
+  function peer(elements, encryptDelays = []) {
     const self = { id: "p" + next++, open: false, sent: [] };
     let scene = { version: 1, elements: elements.map((e) => ({ ...e })) };
     class FakeSocket {
@@ -56,7 +56,7 @@ function room() {
       },
     };
     runInNewContext(source, {
-      window, WebSocket: FakeSocket, crypto: globalThis.crypto, TextEncoder, TextDecoder, atob, btoa, Math, JSON, Date, Map, Set, Array, Uint8Array, Promise,
+      window, WebSocket: FakeSocket, crypto: slowCrypto(encryptDelays), TextEncoder, TextDecoder, atob, btoa, Math, JSON, Date, Map, Set, Array, Uint8Array, Promise,
       setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {},
       localStorage: { getItem: () => "tester", setItem() {} },
       history: { replaceState() {} },
@@ -75,6 +75,21 @@ function room() {
     return self;
   }
   return { peer };
+}
+
+// Web Crypto whose encrypt calls wait the given milliseconds, in order.
+function slowCrypto(delays) {
+  const subtle = globalThis.crypto.subtle;
+  return {
+    getRandomValues: (a) => globalThis.crypto.getRandomValues(a),
+    subtle: {
+      importKey: (...a) => subtle.importKey(...a),
+      generateKey: (...a) => subtle.generateKey(...a),
+      exportKey: (...a) => subtle.exportKey(...a),
+      decrypt: (...a) => subtle.decrypt(...a),
+      encrypt: async (...a) => { await new Promise((r) => setTimeout(r, delays.shift() || 0)); return subtle.encrypt(...a); },
+    },
+  };
 }
 
 const rect = (id) => ({ id, type: "rect", x: 0, y: 0, w: 1, h: 1 });
@@ -156,3 +171,27 @@ test("a deletion made while the socket is closed is sent after the reconnect", a
   await a.edit((els) => [...els, rect("z")]);
   assert.deepEqual(b.ids(), ["y", "z"]);
 });
+
+test("an add and a delete sent close together arrive in order, even when the first encrypts slowly", async () => {
+  const r = room();
+  const a = r.peer([], [0, 0, 120, 0]); // welcome scene sync, peer_joined scene sync, the add, the delete
+  const b = r.peer([]);
+  await tick();
+  a.collab.sendElementUpdate([rect("x")]);
+  await a.collab.sendElementUpdate([]); // the delete, while the add still encrypts
+  await new Promise((res) => setTimeout(res, 200));
+  assert.deepEqual(b.ids(), []);
+});
+
+test("a live element that the late load replaced is not sent as deleted", async () => {
+  const r = room();
+  const a = r.peer([]);
+  const b = r.peer([]);
+  await tick();
+  await a.edit((els) => [...els, rect("live")]); // b gets it before its own load finishes
+  assert.deepEqual(b.ids(), ["live"]);
+  b.load([rect("saved")]); // an older saved scene replaces b's scene
+  await b.edit((els) => [...els, rect("new")]);
+  assert.ok(a.ids().includes("live"), "b's next edit deleted a's live element");
+});
+
