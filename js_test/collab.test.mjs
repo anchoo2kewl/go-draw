@@ -69,6 +69,7 @@ function room() {
     self.edit = async (fn) => { scene.elements = fn(scene.elements); await self.collab.sendElementUpdate(scene.elements); await tick(); };
     // The drawing loads from the server after the socket opened, as canvas.js does.
     self.load = (els) => { scene = { version: 1, elements: els.map((e) => ({ ...e })) }; self.collab.noteScene(); };
+    self.setScene = (fn) => { scene.elements = fn(scene.elements); };
     self.drop = () => { self.ws.readyState = 3; self.open = false; };
     self.reconnect = () => { self.ws.readyState = 1; self.open = true; };
     // The relay's welcome after a reconnect.
@@ -270,3 +271,32 @@ test("messages apply in arrival order even when an earlier one decrypts slowly",
   await new Promise((res) => setTimeout(res, 250));
   assert.deepEqual(b.ids(), []);
 });
+
+test("a deletion the canvas never sent while offline goes out on reconnect", async () => {
+  const r = room();
+  const a = r.peer([rect("x"), rect("y")]);
+  const b = r.peer([rect("x"), rect("y")]);
+  await tick();
+  a.drop();
+  a.setScene((els) => els.filter((e) => e.id !== "x")); // canvas.js skips the update while disconnected
+  a.rejoin();
+  await tick(); await tick();
+  assert.deepEqual(b.ids(), ["y"]);
+});
+
+test("a third peer that missed a deletion cannot restore it on the others", async () => {
+  const r = room();
+  const a = r.peer([rect("x"), rect("y")]);
+  const b = r.peer([rect("x"), rect("y")]);
+  const c = r.peer([rect("x"), rect("y")]);
+  await tick();
+  c.drop();
+  await a.edit((els) => els.filter((e) => e.id !== "x"));
+  assert.deepEqual(b.ids(), ["y"]);
+  b.setScene(() => []); // b's scene is empty, so it applies the next full scene
+  c.reconnect();
+  await c.collab.sendSceneSync(); // c still has x
+  await tick();
+  assert.ok(!b.ids().includes("x"), "c restored x on b");
+});
+

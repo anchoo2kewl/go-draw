@@ -144,8 +144,15 @@
           updatePresenceBar();
           // Send full scene to sync new peers
           sendSceneSync();
-          // Deletions that a dropped update could not send go out now.
-          if (unsent.size) sendElementUpdate(window._godrawGetScene ? window._godrawGetScene().elements : []);
+          // Deletions made while offline go out now: ones a dropped update
+          // could not send, and ones the canvas never sent (it skips updates
+          // while disconnected), found by the baseline.
+          {
+            const local = window._godrawGetScene && window._godrawGetScene();
+            const elements = (local && local.elements) || [];
+            const now = new Set(elements.map((el) => el.id));
+            if (unsent.size || [...baseline].some((id) => !now.has(id))) sendElementUpdate(elements);
+          }
           break;
 
         case "peer_joined":
@@ -262,7 +269,8 @@
   let unsent = new Set();
   let outbox = Promise.resolve();
   let inbox = Promise.resolve();
-  // IDs this peer deleted; a full scene from a peer that missed it cannot restore them.
+  // IDs deleted by this peer or by others; a full scene from a peer that missed
+  // the deletion cannot restore them.
   const deletedIds = new Set();
   // A loaded drawing starts a new generation; older dropped deletions are void.
   let generation = 0;
@@ -272,7 +280,8 @@
   }
   function noteRemote(payload) {
     for (const e of (payload && payload.elements) || []) { baseline.add(e.id); unsent.delete(e.id); deletedIds.delete(e.id); }
-    for (const id of (payload && payload.deleted) || []) { baseline.delete(id); unsent.delete(id); }
+    // A deletion from any peer is remembered, so a peer that missed it cannot restore it with a full scene.
+    for (const id of (payload && payload.deleted) || []) { baseline.delete(id); unsent.delete(id); deletedIds.add(id); }
   }
   function noteLocalScene() {
     for (const id of sceneIds()) baseline.add(id);
@@ -281,6 +290,7 @@
   function noteLoadedScene() {
     baseline = new Set(sceneIds());
     unsent = new Set();
+    deletedIds.clear();
     generation++;
   }
 
@@ -305,8 +315,11 @@
       try {
         sent = await sendEncrypted("element_update", { elements: snapshot, deleted });
       } finally {
-        for (const id of deleted) deletedIds.add(id);
-        if (!sent && gen === generation) for (const id of deleted) unsent.add(id);
+        if (gen === generation) {
+          for (const id of deleted) deletedIds.add(id);
+          for (const id of ids) deletedIds.delete(id); // re-added here, for example by undo
+          if (!sent) for (const id of deleted) unsent.add(id);
+        }
       }
     });
   }
