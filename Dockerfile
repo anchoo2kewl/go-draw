@@ -1,5 +1,5 @@
 # Build stage
-FROM golang:1.26-alpine AS builder
+FROM golang:1.27-alpine AS builder
 
 # Install build dependencies
 RUN apk add --no-cache git
@@ -25,10 +25,10 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
     ./cmd/draw
 
 # Production stage
-FROM alpine:3.20
+FROM alpine:3.24
 
 # Install CA certificates and create non-root user
-RUN apk --no-cache add ca-certificates tzdata && \
+RUN apk --no-cache upgrade && apk --no-cache add ca-certificates tzdata && \
     addgroup -g 1001 -S godraw && \
     adduser -u 1001 -S godraw -G godraw
 
