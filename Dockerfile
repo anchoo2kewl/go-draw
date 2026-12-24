@@ -25,7 +25,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
     ./cmd/draw
 
 # Production stage
-FROM alpine:3.24
+FROM alpine:3.25
 
 # Install CA certificates and create non-root user
 RUN apk --no-cache upgrade && apk --no-cache add ca-certificates tzdata && \
