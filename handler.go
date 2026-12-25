@@ -170,33 +170,34 @@ func (d *Draw) routes() http.Handler {
 // This prevents selection bugs in the canvas editor when elements share
 // id=undefined (all appear selected at once).
 func ensureElementIDs(raw json.RawMessage) json.RawMessage {
-	var scene struct {
-		Version  int               `json:"version"`
-		Elements []json.RawMessage `json:"elements"`
-	}
-	if err := json.Unmarshal(raw, &scene); err != nil {
+	var scene map[string]json.RawMessage
+	var elements []json.RawMessage
+	if json.Unmarshal(raw, &scene) != nil || json.Unmarshal(scene["elements"], &elements) != nil {
 		return raw // not a valid scene — return as-is
 	}
 	changed := false
-	for i, elRaw := range scene.Elements {
+	for i, elRaw := range elements {
 		var el map[string]any
-		if err := json.Unmarshal(elRaw, &el); err != nil {
+		if err := json.Unmarshal(elRaw, &el); err != nil || el == nil {
 			continue
 		}
 		id, _ := el["id"].(string)
 		if id == "" {
 			el["id"] = newID()
-			changed = true
 			if b, err := json.Marshal(el); err == nil {
-				scene.Elements[i] = b
+				elements[i] = b
+				changed = true
 			}
 		}
 	}
 	if !changed {
 		return raw
 	}
-	if b, err := json.Marshal(scene); err == nil {
-		return b
+	if b, err := json.Marshal(elements); err == nil {
+		scene["elements"] = b
+		if b, err := json.Marshal(scene); err == nil {
+			return b
+		}
 	}
 	return raw
 }
