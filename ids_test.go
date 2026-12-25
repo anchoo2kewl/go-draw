@@ -15,10 +15,10 @@ func TestEnsureElementIDsKeepsTheScene(t *testing.T) {
 	if err := json.Unmarshal(out, &scene); err != nil {
 		t.Fatal(err)
 	}
-	if scene.Version != 1 || scene.Metadata.Author != "Alice" || len(scene.Elements) != 3 {
+	if scene.Version != 1 || scene.Metadata.Author != "Alice" || len(scene.Elements) != 2 {
 		t.Errorf("lost a part of the scene: %s", out)
 	}
-	if id, _ := scene.Elements[1]["id"].(string); id == "" || scene.Elements[2]["id"] != "a" {
+	if id, _ := scene.Elements[0]["id"].(string); id == "" || scene.Elements[1]["id"] != "a" {
 		t.Errorf("wrong IDs: %s", out)
 	}
 	for _, raw := range []string{`null`, `[]`, `{"elements":null}`, `{"elements":{}}`} {

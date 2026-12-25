@@ -166,7 +166,7 @@ func (d *Draw) routes() http.Handler {
 	})
 }
 
-// ensureElementIDs assigns a random ID to any scene element that lacks one.
+// ensureElementIDs assigns a random ID to any scene element that lacks one, and drops null elements.
 // This prevents selection bugs in the canvas editor when elements share
 // id=undefined (all appear selected at once).
 func ensureElementIDs(raw json.RawMessage) json.RawMessage {
@@ -176,24 +176,25 @@ func ensureElementIDs(raw json.RawMessage) json.RawMessage {
 		return raw // not a valid scene — return as-is
 	}
 	changed := false
-	for i, elRaw := range elements {
+	kept := elements[:0]
+	for _, elRaw := range elements {
 		var el map[string]any
-		if err := json.Unmarshal(elRaw, &el); err != nil || el == nil {
+		if err := json.Unmarshal(elRaw, &el); err == nil && el == nil {
+			changed = true // the editor cannot open a scene with a null element
 			continue
-		}
-		id, _ := el["id"].(string)
-		if id == "" {
+		} else if id, _ := el["id"].(string); err == nil && id == "" {
 			el["id"] = newID()
 			if b, err := json.Marshal(el); err == nil {
-				elements[i] = b
+				elRaw = b
 				changed = true
 			}
 		}
+		kept = append(kept, elRaw)
 	}
 	if !changed {
 		return raw
 	}
-	if b, err := json.Marshal(elements); err == nil {
+	if b, err := json.Marshal(kept); err == nil {
 		scene["elements"] = b
 		if b, err := json.Marshal(scene); err == nil {
 			return b
