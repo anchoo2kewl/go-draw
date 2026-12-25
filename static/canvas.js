@@ -722,7 +722,7 @@
         render();
         break;
       case "set-scene": // { scene, fit }
-        if (!fromHost(e) || !Array.isArray(e.data.scene?.elements) || e.data.scene.elements.includes(null)) break;
+        if (!fromHost(e) || !Array.isArray(e.data.scene?.elements) || !e.data.scene.elements.every(el => el?.type)) break;
         if (grabbed) { waitingScene = e.data; break; }
         showScene(e.data);
         break;
@@ -753,7 +753,7 @@
     const { cx, cy } = getMousePos(e);
     const { x, y } = canvasToWorld(cx, cy);
     const hit = [...scene.elements].reverse().find(el => el.groupId &&
-      (el.type === "line" || el.type === "arrow" ? hitTest(el, x, y) : inBox(getBBox(el), x, y)));
+      (el.type === "line" || el.type === "arrow" ? hitTest({ strokeWidth: 2, ...el }, x, y) : inBox(getBBox(el), x, y)));
     return hit ? { group: hit.groupId, x, y, moved: false } : null;
   }
   function inBox(bb, x, y) {
@@ -764,7 +764,7 @@
     for (const el of scene.elements) if (el.groupId && el.parentId === group) moving.add(el.groupId);
     for (const el of scene.elements) {
       if (el.from || el.to) {
-        const from = moving.has(el.from), to = moving.has(el.to);
+        const own = el.groupId === group, from = own || moving.has(el.from), to = own || moving.has(el.to);
         if (from) { el.x += dx; el.y += dy; }
         if (to) { el.x2 += dx; el.y2 += dy; }
         if (el.pts) el.pts = el.pts.map((p, i) => (i === 0 && from) || (i === el.pts.length - 1 && to) ? { ...p, x: p.x + dx, y: p.y + dy } : p);

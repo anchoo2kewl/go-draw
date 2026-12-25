@@ -16,7 +16,7 @@ const scene = { version: 1, elements: [
   { id: "a", type: "rect", x: 0, y: 0, w: 100, h: 100, groupId: "a" },
   { id: "c", type: "rect", x: 20, y: 60, w: 60, h: 30, groupId: "c", parentId: "a" },
   { id: "b", type: "rect", x: 300, y: 0, w: 100, h: 100, groupId: "b" },
-  { id: "p", type: "line", pts: [{ x: 100, y: 90 }, { x: 200, y: 90 }, { x: 300, y: 90 }], strokeWidth: 1, groupId: "p", from: "a", to: "b" },
+  { id: "p", type: "line", pts: [{ x: 100, y: 90 }, { x: 200, y: 90 }, { x: 300, y: 90 }], groupId: "p", from: "a", to: "b" },
   { id: "x", type: "rect", x: 150, y: 0, w: 20, h: 20 },
 ] };
 
@@ -63,7 +63,10 @@ test("a host page can send a scene, and gets clicks and moves of groups", async 
     await page.mouse.click(...at(350, 5));
     assert.equal((await last()).group, "b", "a cancelled drag puts the group back");
     await page.mouse.click(...at(50, 115));
-    await send({ version: 1, elements: [null] });
+    for (const bad of [null, undefined, {}]) await send({ version: 1, elements: [bad] });
+    await page.mouse.click(...at(350, 5));
+    assert.equal((await last()).group, "b", "a wrong scene changes nothing");
+    await page.mouse.click(...at(50, 115));
     await page.mouse.click(...at(200, 20));
     assert.equal((await last()).group, "c", "a click on the background tells nothing");
     assert.deepEqual(errors, []);
