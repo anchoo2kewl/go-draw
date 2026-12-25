@@ -722,12 +722,12 @@
         render();
         break;
       case "set-scene": // { scene, fit }
-        if (!IS_INTERACTIVE || e.source !== window.parent || !Array.isArray(e.data.scene?.elements)) break;
+        if (!fromHost(e) || !Array.isArray(e.data.scene?.elements) || e.data.scene.elements.includes(null)) break;
         if (grabbed) { waitingScene = e.data; break; }
         showScene(e.data);
         break;
       case "zoom": // { by } or { fit: true }
-        if (!IS_INTERACTIVE || e.source !== window.parent) break;
+        if (!fromHost(e)) break;
         if (e.data.by > 0) zoomAt(canvas.width / 2, canvas.height / 2, e.data.by);
         else zoomToFit();
         render();
@@ -741,6 +741,9 @@
   // ids) keeps its ends on these groups.
   let grabbed = null;      // { group, x, y, moved } in world coords while a group is held
   let waitingScene = null; // a scene that arrived during a drag
+  function fromHost(e) {
+    return IS_INTERACTIVE && e.source === window.parent && e.origin === location.origin;
+  }
   function showScene({ scene: next, fit }) {
     scene = next;
     if (fit) zoomToFit();
@@ -749,7 +752,8 @@
   function groupAt(e) {
     const { cx, cy } = getMousePos(e);
     const { x, y } = canvasToWorld(cx, cy);
-    const hit = [...scene.elements].reverse().find(el => el.groupId && getBBox(el).w && inBox(getBBox(el), x, y));
+    const hit = [...scene.elements].reverse().find(el => el.groupId &&
+      (el.type === "line" || el.type === "arrow" ? hitTest(el, x, y) : inBox(getBBox(el), x, y)));
     return hit ? { group: hit.groupId, x, y, moved: false } : null;
   }
   function inBox(bb, x, y) {
@@ -757,17 +761,18 @@
   }
   function moveGroup(group, dx, dy) {
     const moving = new Set([group]);
-    for (const el of scene.elements) if (el.parentId === group) moving.add(el.groupId);
+    for (const el of scene.elements) if (el.groupId && el.parentId === group) moving.add(el.groupId);
     for (const el of scene.elements) {
       if (el.from || el.to) {
         const from = moving.has(el.from), to = moving.has(el.to);
         if (from) { el.x += dx; el.y += dy; }
         if (to) { el.x2 += dx; el.y2 += dy; }
+        if (el.pts) el.pts = el.pts.map((p, i) => (i === 0 && from) || (i === el.pts.length - 1 && to) ? { ...p, x: p.x + dx, y: p.y + dy } : p);
         if (el.cp && (from || to)) {
           const part = from && to ? 1 : 0.5;
           el.cp = { x: el.cp.x + dx * part, y: el.cp.y + dy * part };
         }
-      } else if (moving.has(el.groupId)) {
+      } else if (moving.has(el.groupId) || el.parentId === group) {
         moveElement(el, dx, dy);
       }
     }
@@ -782,6 +787,15 @@
     grabbed.x = x; grabbed.y = y;
     grabbed.dx = (grabbed.dx || 0) + dx; grabbed.dy = (grabbed.dy || 0) + dy;
     moveGroup(grabbed.group, dx, dy);
+    render();
+  }
+  // A second finger or a cancelled pointer ends the drag without a click or a move.
+  function cancelGroup() {
+    if (!grabbed) return;
+    if (grabbed.moved) moveGroup(grabbed.group, -grabbed.dx, -grabbed.dy);
+    grabbed = null;
+    if (waitingScene) showScene(waitingScene);
+    waitingScene = null;
     render();
   }
   function dropGroup() {
@@ -1122,7 +1136,7 @@
     const offX = ((vp.x % gs) + gs) % gs;
     const offY = ((vp.y % gs) + gs) % gs;
     ctx.fillStyle = CFG.gridColor || (darkMode ? "#3a3a5c" : "#d4d4d8");
-    for (let x = offX; x < W; x += gs) {
+    for (let x = offX; gs > 2 && x < W; x += gs) {
       for (let y = offY; y < H; y += gs) {
         ctx.beginPath();
         ctx.arc(x, y, 1, 0, Math.PI * 2);
@@ -2173,6 +2187,7 @@
     if (activePointers.size === 2) {
       // Cancel any in-progress single-pointer action so the second pointer
       // can initiate pan/pinch cleanly.
+      cancelGroup();
       if (primaryPointerId != null) {
         onMouseUp(synthMouseEvent(e));
         primaryPointerId = null;
@@ -2226,6 +2241,7 @@
     try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
 
     if (e.pointerId === primaryPointerId) {
+      if (e.type === "pointercancel") cancelGroup();
       onMouseUp(synthMouseEvent(e));
       primaryPointerId = null;
     }

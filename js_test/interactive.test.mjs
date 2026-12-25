@@ -16,13 +16,15 @@ const scene = { version: 1, elements: [
   { id: "a", type: "rect", x: 0, y: 0, w: 100, h: 100, groupId: "a" },
   { id: "c", type: "rect", x: 20, y: 60, w: 60, h: 30, groupId: "c", parentId: "a" },
   { id: "b", type: "rect", x: 300, y: 0, w: 100, h: 100, groupId: "b" },
+  { id: "p", type: "line", pts: [{ x: 100, y: 90 }, { x: 200, y: 90 }, { x: 300, y: 90 }], strokeWidth: 1, groupId: "p", from: "a", to: "b" },
+  { id: "x", type: "rect", x: 150, y: 0, w: 20, h: 20 },
 ] };
 
 test("a host page can send a scene, and gets clicks and moves of groups", async () => {
   const server = createServer((q, s) => {
     s.setHeader("Content-Type", q.url === "/canvas.js" ? "text/javascript" : "text/html");
     s.end({ "/canvas.js": canvas, "/frame": frame, "/": host }[q.url] ?? "");
-  }).listen(0);
+  }).listen(0).unref();
   const browser = await chromium.launch({ channel: process.env.CHANNEL });
   try {
     const page = await browser.newPage({ viewport: { width: 800, height: 400 } });
@@ -50,7 +52,19 @@ test("a host page can send a scene, and gets clicks and moves of groups", async 
     assert.ok(Math.abs(moved.dy - 40) < 1 && Math.abs(moved.dx) < 1, JSON.stringify(moved));
     await page.mouse.click(...at(50, 115));
     assert.equal((await last()).group, "c", "a child moves with its parent");
-    await page.mouse.click(...at(200, 95));
+    // The first end of the line went from (100, 90) to (100, 130), and its middle point stayed.
+    await page.mouse.click(...at(150, 110));
+    assert.equal((await last()).group, "p", "a click near a line selects it");
+    await page.mouse.click(...at(50, 115));
+    const cancel = (type) => page.frames()[1].evaluate(([type, x, y]) => document.getElementById("canvas").dispatchEvent(
+      new PointerEvent(type, { pointerId: 9, pointerType: "touch", clientX: x, clientY: y, cancelable: true })), [type, ...at(350, type === "pointerdown" ? 50 : 90)]);
+    for (const type of ["pointerdown", "pointermove", "pointercancel"]) await cancel(type);
+    assert.equal((await last()).group, "c", "a cancelled drag tells nothing");
+    await page.mouse.click(...at(350, 5));
+    assert.equal((await last()).group, "b", "a cancelled drag puts the group back");
+    await page.mouse.click(...at(50, 115));
+    await send({ version: 1, elements: [null] });
+    await page.mouse.click(...at(200, 20));
     assert.equal((await last()).group, "c", "a click on the background tells nothing");
     assert.deepEqual(errors, []);
   } finally {

@@ -147,7 +147,7 @@ frame.contentWindow.postMessage({ source: "go-draw-host", type: "set-scene", sce
 frame.contentWindow.postMessage({ source: "go-draw-host", type: "zoom", by: 1.25 }, location.origin); // without "by": fit
 ```
 
-- Elements with the same `groupId` move together. The frame sends `click` with `group`, or `moved` with `group`, `dx` and `dy`. The host keeps the new places.
+- Elements with the same `groupId` move together. The frame sends `click` with `group`, or `moved` with `group`, `dx` and `dy`. The host keeps the new places and sends the scene again.
 - An element with a `parentId` also moves with that group.
 - The ends of a line or arrow with `from` and `to` (group ids) follow these groups.
 - The frame accepts a scene only from its parent page. It loads and saves nothing.
