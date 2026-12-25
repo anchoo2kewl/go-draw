@@ -4,6 +4,7 @@
  * Supports: select, rectangle, ellipse, line, arrow, pencil, text
  * Edit mode: full toolbar + sidebar property panel + save
  * View mode: pan + zoom only, no editing
+ * Interactive view (config interactive: true): the host page sends the scene, groups can be dragged and clicked
  * Fullscreen: toggle via button or F11, works in both modes
  */
 (function () {
@@ -12,6 +13,7 @@
   const CFG = window.GODRAW_CONFIG || { mode: "view", id: "", basePath: "/draw" };
   const IS_EDIT = CFG.mode === "edit";
   const IS_EMBED = window !== window.top; // running inside an iframe
+  const IS_INTERACTIVE = CFG.interactive === true && !IS_EDIT;
 
   // ── Data model ────────────────────────────────────────────────────────────
   let scene = { version: 1, elements: [] };
@@ -278,7 +280,7 @@
       canvas = el("canvas", { id: "canvas" });
       wrap.appendChild(canvas);
       app.appendChild(wrap);
-      buildFloatingBar(wrap);
+      if (!IS_INTERACTIVE) buildFloatingBar(wrap);
     }
 
     ctx = canvas.getContext("2d");
@@ -719,8 +721,77 @@
         applyDarkMode();
         render();
         break;
+      case "set-scene": // { scene, fit }
+        if (!IS_INTERACTIVE || e.source !== window.parent || !Array.isArray(e.data.scene?.elements)) break;
+        if (grabbed) { waitingScene = e.data; break; }
+        showScene(e.data);
+        break;
+      case "zoom": // { by } or { fit: true }
+        if (!IS_INTERACTIVE || e.source !== window.parent) break;
+        if (e.data.by > 0) zoomAt(canvas.width / 2, canvas.height / 2, e.data.by);
+        else zoomToFit();
+        render();
+        break;
     }
   });
+
+  // ── Interactive view ────────────────────────────────────────────────────
+  // Elements with the same groupId move together. An element with a parentId
+  // also moves with that group. A line or arrow with `from` and `to` (group
+  // ids) keeps its ends on these groups.
+  let grabbed = null;      // { group, x, y, moved } in world coords while a group is held
+  let waitingScene = null; // a scene that arrived during a drag
+  function showScene({ scene: next, fit }) {
+    scene = next;
+    if (fit) zoomToFit();
+    render();
+  }
+  function groupAt(e) {
+    const { cx, cy } = getMousePos(e);
+    const { x, y } = canvasToWorld(cx, cy);
+    const hit = [...scene.elements].reverse().find(el => el.groupId && getBBox(el).w && inBox(getBBox(el), x, y));
+    return hit ? { group: hit.groupId, x, y, moved: false } : null;
+  }
+  function inBox(bb, x, y) {
+    return x >= bb.x && x <= bb.x + bb.w && y >= bb.y && y <= bb.y + bb.h;
+  }
+  function moveGroup(group, dx, dy) {
+    const moving = new Set([group]);
+    for (const el of scene.elements) if (el.parentId === group) moving.add(el.groupId);
+    for (const el of scene.elements) {
+      if (el.from || el.to) {
+        const from = moving.has(el.from), to = moving.has(el.to);
+        if (from) { el.x += dx; el.y += dy; }
+        if (to) { el.x2 += dx; el.y2 += dy; }
+        if (el.cp && (from || to)) {
+          const part = from && to ? 1 : 0.5;
+          el.cp = { x: el.cp.x + dx * part, y: el.cp.y + dy * part };
+        }
+      } else if (moving.has(el.groupId)) {
+        moveElement(el, dx, dy);
+      }
+    }
+  }
+  function dragGroup(e) {
+    const { cx, cy } = getMousePos(e);
+    const { x, y } = canvasToWorld(cx, cy);
+    const dx = x - grabbed.x, dy = y - grabbed.y;
+    // A small movement of the pointer is still a click.
+    if (!grabbed.moved && Math.hypot(dx, dy) * vp.scale < 4) return;
+    grabbed.moved = true;
+    grabbed.x = x; grabbed.y = y;
+    grabbed.dx = (grabbed.dx || 0) + dx; grabbed.dy = (grabbed.dy || 0) + dy;
+    moveGroup(grabbed.group, dx, dy);
+    render();
+  }
+  function dropGroup() {
+    const { group, moved, dx, dy } = grabbed;
+    grabbed = null;
+    if (moved) postToParent("moved", { group, dx, dy });
+    else postToParent("click", { group });
+    if (waitingScene && !moved) showScene(waitingScene); // after a move the host sends the new places
+    waitingScene = null;
+  }
 
   function el(tag, attrs) {
     const e = document.createElement(tag);
@@ -1043,14 +1114,14 @@
     ctx.clearRect(0, 0, W, H);
 
     // Background
-    ctx.fillStyle = darkMode ? "#1a1a2e" : "#f8f8f8";
+    ctx.fillStyle = CFG.background || (darkMode ? "#1a1a2e" : "#f8f8f8");
     ctx.fillRect(0, 0, W, H);
 
     // Dot grid
     const gs = GRID_SIZE * vp.scale;
     const offX = ((vp.x % gs) + gs) % gs;
     const offY = ((vp.y % gs) + gs) % gs;
-    ctx.fillStyle = darkMode ? "#3a3a5c" : "#d4d4d8";
+    ctx.fillStyle = CFG.gridColor || (darkMode ? "#3a3a5c" : "#d4d4d8");
     for (let x = offX; x < W; x += gs) {
       for (let y = offY; y < H; y += gs) {
         ctx.beginPath();
@@ -2116,6 +2187,7 @@
   }
 
   function onPointerMove(e) {
+    if (IS_INTERACTIVE && !activePointers.size) canvas.style.cursor = groupAt(e) ? "pointer" : "grab";
     if (!activePointers.has(e.pointerId)) return;
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
     e.preventDefault();
@@ -2178,7 +2250,8 @@
     startX = wx; startY = wy;
 
     if (!IS_EDIT) {
-      startPan(e);
+      grabbed = IS_INTERACTIVE ? groupAt(e) : null;
+      if (!grabbed) startPan(e);
       return;
     }
 
@@ -2341,6 +2414,7 @@
   }
 
   function onMouseMove(e) {
+    if (grabbed) { dragGroup(e); return; }
     if (panning) {
       const { cx, cy } = getMousePos(e);
       vp.x = panStart.vpx + (cx - panStart.x);
@@ -2532,6 +2606,7 @@
   }
 
   function onMouseUp(e) {
+    if (grabbed) { dropGroup(); return; }
     if (panning) {
       panning = false;
       if (activeTool === "hand") canvas.style.cursor = "grab";
@@ -2685,12 +2760,15 @@
   function onWheel(e) {
     e.preventDefault();
     const { cx, cy } = getMousePos(e);
-    const zoomFactor = e.deltaY < 0 ? 1.08 : 0.93;
+    zoomAt(cx, cy, e.deltaY < 0 ? 1.08 : 0.93);
+    render();
+  }
+
+  function zoomAt(cx, cy, zoomFactor) {
     const newScale = Math.max(0.1, Math.min(10, vp.scale * zoomFactor));
     vp.x = cx - (cx - vp.x) * (newScale / vp.scale);
     vp.y = cy - (cy - vp.y) * (newScale / vp.scale);
     vp.scale = newScale;
-    render();
   }
 
   // Touch (single finger = pan, pinch = zoom)
@@ -4728,7 +4806,7 @@
     }
   };
 
-  loadDrawing().then(() => {
+  if (!IS_INTERACTIVE) loadDrawing().then(() => {
     if (IS_EDIT) checkAddLibraryHash();
   });
 

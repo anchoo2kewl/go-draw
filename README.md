@@ -132,6 +132,26 @@ container.addEventListener("godraw:fullscreen", e => {
 });
 ```
 
+### Interactive view
+
+A host page on the same site can show live data as a drawing. Load `static/canvas.js` in a frame with this configuration:
+
+```js
+window.GODRAW_CONFIG = { mode: "view", id: "", basePath: "/draw", interactive: true, background: "#0d0d0e", gridColor: "#26262a" };
+```
+
+The frame sends `ready`. Then the host sends the scene, and sends it again when the data changes:
+
+```js
+frame.contentWindow.postMessage({ source: "go-draw-host", type: "set-scene", scene, fit: true }, location.origin);
+frame.contentWindow.postMessage({ source: "go-draw-host", type: "zoom", by: 1.25 }, location.origin); // without "by": fit
+```
+
+- Elements with the same `groupId` move together. The frame sends `click` with `group`, or `moved` with `group`, `dx` and `dy`. The host keeps the new places.
+- An element with a `parentId` also moves with that group.
+- The ends of a line or arrow with `from` and `to` (group ids) follow these groups.
+- The frame accepts a scene only from its parent page. It loads and saves nothing.
+
 ## Fullscreen
 
 Fullscreen is available in both editor and viewer modes:
