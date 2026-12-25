@@ -178,15 +178,18 @@ func ensureElementIDs(raw json.RawMessage) json.RawMessage {
 	changed := false
 	kept := elements[:0]
 	for _, elRaw := range elements {
-		var el map[string]any
+		var el map[string]json.RawMessage // keeps large numbers exact
 		if err := json.Unmarshal(elRaw, &el); err == nil && el == nil {
 			changed = true // the editor cannot open a scene with a null element
 			continue
-		} else if id, _ := el["id"].(string); err == nil && id == "" {
-			el["id"] = newID()
-			if b, err := json.Marshal(el); err == nil {
-				elRaw = b
-				changed = true
+		} else if err == nil {
+			var id string
+			if json.Unmarshal(el["id"], &id) != nil || id == "" {
+				el["id"], _ = json.Marshal(newID())
+				if b, err := json.Marshal(el); err == nil {
+					elRaw = b
+					changed = true
+				}
 			}
 		}
 		kept = append(kept, elRaw)
